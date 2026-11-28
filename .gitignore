@@ -60,3 +60,5 @@ graphify-out/
 
 # E2E real-stack work dir (generated passwords)
 .e2e-work/
+# Windows shell caches written under a literal %SystemDrive% directory by some local test runs
+%SystemDrive%/

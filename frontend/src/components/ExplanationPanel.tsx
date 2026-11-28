@@ -6,8 +6,7 @@
 import { useState } from 'react';
 import type { ExplanationFact, ExplanationJobRead } from '../api/types';
 import { useExplainCreate, useExplanationJob, useSimulationCapabilities } from '../api/queries';
-import { isApiError } from '../api/problem';
-import { explanationErrorText, factSummary, explanationEnabled } from '../lib/explanation';
+import { explanationEnabled, explanationErrorText, explanationView, factSummary } from '../lib/explanation';
 import { Card, Notice, Spinner } from './ui';
 
 const STATUS_TEXT: Record<string, string> = {
@@ -54,46 +53,56 @@ function Result({ data }: { data: ExplanationJobRead }) {
 
 export function ExplanationPanel({ runId }: { runId: string }) {
   const caps = useSimulationCapabilities();
-  const enabled = explanationEnabled(caps.data);
   const create = useExplainCreate(runId);
   const [jobId, setJobId] = useState('');
-  const job = useExplanationJob(runId, jobId);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const job = useExplanationJob(runId, jobId, startedAt);
   const data = job.data;
-  const waiting = create.isPending || (!!jobId && (!data || data.status === 'queued' || data.status === 'running'));
-  const disabledByServer = enabled === false || (isApiError(create.error) && create.error.status === 503);
+  const view = explanationView({
+    enabled: explanationEnabled(caps.data),
+    creating: create.isPending,
+    createError: create.error,
+    jobId,
+    status: data?.status,
+    jobError: job.error,
+    startedAt,
+    now: job.dataUpdatedAt || job.errorUpdatedAt || Date.now(),
+  });
+  const waiting = view.kind === 'waiting';
 
   const start = () => {
     setJobId('');
+    setStartedAt(Date.now());
     create.mutate(undefined, { onSuccess: (accepted) => setJobId(accepted.job_id) });
   };
 
   return (
     <Card title={<>Объяснение результата <AiBadge /></>}>
-      <div data-testid="explain-panel">
+      <div data-testid="explain-panel" data-state={view.kind}>
         <p className="small muted">
           Экспериментально. Локальная модель (без внешних сервисов) выбирает главные факты этого результата; тексты
           формирует сервер. Это не анализ причин и не рекомендация.
         </p>
-        {disabledByServer ? (
+        {view.kind === 'disabled' ? (
           <Notice tone="info"><span data-testid="explain-disabled">AI-объяснение выключено на сервере.</span></Notice>
         ) : (
           <button type="button" className="btn" onClick={start} disabled={waiting} data-testid="explain-button">
-            {data?.status === 'succeeded' || data?.status === 'failed' ? 'Объяснить заново' : 'Объяснить результат'}
+            {view.kind === 'idle' ? 'Объяснить результат' : 'Объяснить заново'}
           </button>
         )}
-        {waiting && (
+        {view.kind === 'waiting' && (
           <div role="status" aria-live="polite" data-testid="explain-waiting">
-            <Spinner inline label={create.isPending ? 'Постановка в очередь…' : STATUS_TEXT[data?.status ?? 'queued']} />
+            <Spinner inline label={view.status === 'queueing' ? 'Постановка в очередь…' : STATUS_TEXT[view.status]} />
             <span className="small muted"> На CPU это может занять несколько минут; страницу можно не закрывать.</span>
           </div>
         )}
-        {create.error && !disabledByServer && (
-          <Notice tone="error"><span data-testid="explain-error">{explanationErrorText(create.error)}</span></Notice>
+        {(view.kind === 'lost' || view.kind === 'timeout') && (
+          <Notice tone="warn"><span data-testid="explain-lost">{view.text}</span></Notice>
         )}
-        {data?.status === 'failed' && (
-          <Notice tone="error"><span data-testid="explain-error">{explanationErrorText(data.error)}</span></Notice>
+        {view.kind === 'failed' && (
+          <Notice tone="error"><span data-testid="explain-error">{view.text || explanationErrorText(data?.error)}</span></Notice>
         )}
-        {data?.status === 'succeeded' && data.result && <Result data={data} />}
+        {view.kind === 'succeeded' && data?.result && <Result data={data} />}
       </div>
     </Card>
   );

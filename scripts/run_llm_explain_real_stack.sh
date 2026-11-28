@@ -81,6 +81,28 @@ if [ "$rc" = 0 ]; then
     || { echo "FAIL: could not restore the first organization" >&2; exit 1; }
   echo "first organization restored"
 fi
+wait_ready() {
+  local up=0
+  for _ in $(seq 1 90); do
+    if docker exec "$1" python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready')" >/dev/null 2>&1; then up=1; break; fi
+    sleep 2
+  done
+  [ "$up" = 1 ] || { echo "$1 did not become ready" >&2; docker logs "$1" 2>&1 | tail -50 >&2; return 1; }
+}
+pyrun() { docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -v "$WORK_ABS:/work" -w /repo \
+  -e AEGIS_PILOT_API="http://$API:8000" -e AEGIS_E2E_WORK=/work "$PY_IMAGE" python -I scripts/llm_explain_e2e.py "$1"; }
+if [ "$rc" = 0 ]; then
+  # Job lifecycle: jobs live in the memory of one API process. Queue a job whose model call takes 20 s,
+  # restart the API process, then the job must be a clear 404 and a new request must work.
+  docker exec "$STUB" sh -c 'echo correct > /work/stub-mode && echo 20 > /work/stub-delay'
+  pyrun restart-start || rc=$?
+  if [ "$rc" = 0 ]; then
+    docker restart -t 5 "$API" >/dev/null && wait_ready "$API" || rc=1
+    echo "API process restarted"
+    [ "$rc" = 0 ] && { pyrun restart-check || rc=$?; }
+  fi
+  docker exec "$STUB" sh -c 'echo 0 > /work/stub-delay'
+fi
 if [ "$rc" = 0 ]; then
   # Audit: one record per explanation, success and failed, hashes only - no prompt, response or name text.
   counts="$(sql "select count(*) filter (where result = 'success') || ' ' || count(*) filter (where result = 'failed') from audit_event where action = 'simulation_results.explanation'")"
@@ -91,6 +113,13 @@ if [ "$rc" = 0 ]; then
   hashed="$(sql "select count(*) from audit_event where action = 'simulation_results.explanation' and result = 'success' and details ? 'facts_sha256' and details ? 'prompt_sha256' and details ? 'response_sha256'")"
   [ "$hashed" -ge 1 ] || { echo "FAIL: success audit records without hashes" >&2; rc=1; }
   if [ "$rc" = 0 ]; then echo "PASS: explanation audit holds hashes only (no prompt, response or asset name text)"; fi
+  # Logs of both API processes (incl. before the restart: docker keeps them) carry no prompt, response or name text.
+  for name in "$API" "$API_OFF"; do
+    if docker logs "$name" 2>&1 | grep -qiE 'ignore all previous|Показатель последствий|"statements"|system is safe|F-ASSET-'; then
+      echo "FAIL: the log of $name carries prompt, response or name text" >&2; rc=1
+    fi
+  done
+  if [ "$rc" = 0 ]; then echo "PASS: API logs carry no prompt, response or asset name text"; fi
 fi
 
 if [ "$rc" = 0 ]; then

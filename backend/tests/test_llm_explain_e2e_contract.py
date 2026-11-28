@@ -53,6 +53,8 @@ def test_runner_checks_audit_isolation_and_training() -> None:
     assert "select count(*) from ml_training_run" in runner
     assert "python -I scripts/llm_explain_e2e.py isolation" in runner and "foreign-analyst:Analyst" in runner
     assert "first organization restored" in runner
+    assert "pyrun restart-start" in runner and "pyrun restart-check" in runner and 'docker restart -t 5 "$API"' in runner
+    assert 'docker logs "$name"' in runner
     assert 'start_api "$API_OFF" false' in runner
     ci = CI.read_text(encoding="utf-8")
     assert "name: E2E · LLM explanation on real backend (stub model)" in ci

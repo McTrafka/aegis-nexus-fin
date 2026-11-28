@@ -54,3 +54,57 @@ export function factSummary(f: ExplanationFact): string {
       return num(f.value);
   }
 }
+
+/** Предел ожидания на клиенте: дольше задача не опрашивается (сервер сам обрывает вызов модели по таймауту). */
+export const EXPLANATION_MAX_WAIT_MS = 15 * 60_000;
+
+export type ExplanationView =
+  | { kind: 'idle' }
+  | { kind: 'waiting'; status: 'queueing' | 'queued' | 'running' }
+  | { kind: 'succeeded' }
+  | { kind: 'failed'; text: string }
+  | { kind: 'lost'; text: string }
+  | { kind: 'timeout'; text: string }
+  | { kind: 'disabled' };
+
+const LOST_TEXT =
+  'Задача объяснения больше не существует на сервере: API был перезапущен или истёк срок её хранения ' +
+  '(задачи хранятся только в памяти). Запросите объяснение заново.';
+const TIMEOUT_TEXT = 'Ответ не получен за 15 минут. Запросите объяснение заново или попробуйте позже.';
+
+/**
+ * Состояние блока объяснения. Задачи живут в памяти одного процесса API, поэтому после перезапуска
+ * статус отвечает 404 (llm_explain.job_not_found): это не «ожидание», а потерянная задача — опрос
+ * останавливается, кнопка снова доступна. Ожидание дольше EXPLANATION_MAX_WAIT_MS тоже прекращается.
+ */
+export function explanationView(s: {
+  enabled: boolean | null;
+  creating: boolean;
+  createError: unknown;
+  jobId: string;
+  status: string | undefined;
+  jobError: unknown;
+  startedAt: number | null;
+  now: number;
+}): ExplanationView {
+  const disabled = (e: unknown) => isApiError(e) && (e.status === 503 || e.code === 'llm_explain.disabled');
+  if (s.enabled === false || disabled(s.createError) || disabled(s.jobError)) return { kind: 'disabled' };
+  if (s.creating) return { kind: 'waiting', status: 'queueing' };
+  if (s.createError) return { kind: 'failed', text: explanationErrorText(s.createError) };
+  if (!s.jobId) return { kind: 'idle' };
+  if (s.jobError) {
+    return isApiError(s.jobError) && s.jobError.status === 404
+      ? { kind: 'lost', text: LOST_TEXT }
+      : { kind: 'failed', text: 'Не удалось получить статус объяснения. Запросите объяснение заново.' };
+  }
+  if (s.status === 'succeeded') return { kind: 'succeeded' };
+  if (s.status === 'failed') return { kind: 'failed', text: '' };
+  if (s.startedAt !== null && s.now - s.startedAt > EXPLANATION_MAX_WAIT_MS) return { kind: 'timeout', text: TIMEOUT_TEXT };
+  return { kind: 'waiting', status: s.status === 'running' ? 'running' : 'queued' };
+}
+
+/** Опрашивать ли задачу: только пока она в очереди или выполняется, без ошибки и в пределах ожидания. */
+export function shouldPoll(status: string | undefined, hasError: boolean, startedAt: number | null, now: number): boolean {
+  if (hasError || status === 'succeeded' || status === 'failed') return false;
+  return startedAt === null || now - startedAt <= EXPLANATION_MAX_WAIT_MS;
+}

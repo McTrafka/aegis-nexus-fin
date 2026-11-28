@@ -113,7 +113,7 @@ class Session:
 
 
 def call(session: Session | None, method: str, template: str, *, body=None, raw=None, content_type=None,
-         headers=None, base: str | None = None, auth: bool = True, query: str = "", **params) -> Response:
+         headers=None, base: str | None = None, auth: bool = True, csrf: bool = True, query: str = "", **params) -> Response:
     if (method, template) not in OPERATIONS:
         raise Failure(f"operation {method} {template} is not in the frozen OpenAPI list of this test")
     request_headers = {"Accept": "application/json", **(headers or {})}
@@ -125,7 +125,7 @@ def call(session: Session | None, method: str, template: str, *, body=None, raw=
         request_headers["Content-Type"] = content_type
     if session is not None and auth:
         request_headers["Cookie"] = session.cookie
-        if method != "GET":
+        if method != "GET" and csrf:
             request_headers["X-CSRF-Token"] = session.csrf
     url = (base or (session.base if session else API)) + template.format(**params) + query
     if method == "POST" and data is None:
@@ -229,6 +229,12 @@ def chain() -> None:
     denied = call(modeler, "POST", "/api/v1/simulation-runs/{run_id}/explanations", run_id=run_id)
     require(denied.status == 403, "Modeler (no result:read) is refused (403)", denied.status)
 
+    # CSRF: a POST without the token is refused before anything is queued
+    before_csrf = len(stub_requests())
+    no_csrf = call(analyst, "POST", "/api/v1/simulation-runs/{run_id}/explanations", run_id=run_id, csrf=False)
+    require(no_csrf.status == 403, "POST without X-CSRF-Token is refused (403)", no_csrf.status)
+    require(len(stub_requests()) == before_csrf, "a refused request never reaches the model")
+
     # correct answer
     stub("correct")
     before = len(stub_requests())
@@ -299,11 +305,34 @@ def isolation() -> None:
     require(job.status == 404, "another organization: the explanation job does not exist (404)", job.status)
 
 
+def restart_start() -> None:
+    """Phase: queue a job whose model call is slow; the runner then restarts the API process."""
+    runs = json.loads((WORK / "explain-runs.json").read_text(encoding="utf-8"))
+    analyst = Session("explain-analyst").login()
+    accepted = expect(call(analyst, "POST", "/api/v1/simulation-runs/{run_id}/explanations", run_id=runs["run_id"]), 202,
+                      "restart: job queued before the restart")
+    (WORK / "restart-job.json").write_text(json.dumps({"job_id": accepted["job_id"]}) + "\n", encoding="utf-8")
+
+
+def restart_check() -> None:
+    """Phase: after the API restart the job is gone - a clear 404, and a new request works."""
+    runs = json.loads((WORK / "explain-runs.json").read_text(encoding="utf-8"))
+    job_id = json.loads((WORK / "restart-job.json").read_text(encoding="utf-8"))["job_id"]
+    analyst = Session("explain-analyst").login()
+    lost = call(analyst, "GET", "/api/v1/simulation-runs/{run_id}/explanations/{job_id}", run_id=runs["run_id"], job_id=job_id)
+    require(lost.status == 404 and (lost.json or {}).get("code") == "llm_explain.job_not_found",
+            "after an API restart the job is reported as not found (404 llm_explain.job_not_found), not as waiting", lost.json)
+    stub("correct", 0)
+    again = explain(analyst, runs["run_id"], "after the restart")
+    require(again["status"] == "succeeded", "after the restart a new request succeeds", again.get("error"))
+
+
 def main() -> int:
     phase = sys.argv[1] if len(sys.argv) > 1 else "chain"
-    evidence_file = "llm-explain-evidence.json" if phase == "chain" else "llm-explain-isolation.json"
+    phases = {"chain": chain, "isolation": isolation, "restart-start": restart_start, "restart-check": restart_check}
+    evidence_file = "llm-explain-evidence.json" if phase == "chain" else f"llm-explain-{phase}.json"
     try:
-        chain() if phase == "chain" else isolation()
+        phases[phase]()
         EVIDENCE["result"] = "PASS"
     except Failure as exc:
         EVIDENCE["failed_at"] = str(exc)[:2000]

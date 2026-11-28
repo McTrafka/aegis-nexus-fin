@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { config } from '../config';
 import { pollInterval } from '../lib/runOutcome';
+import { shouldPoll } from '../lib/explanation';
 import { api, type ExportFormat, type ExternalDatasetListQuery, type FeatureMappingListQuery } from './client';
 import type {
   ComparisonCreate,
@@ -407,17 +408,19 @@ export function useExplainCreate(runId: string) {
   return useMutation({ mutationFn: () => api.runs.explain(runId) });
 }
 
-/** Опрос задачи объяснения раз в 2 с, пока она в очереди или выполняется. */
-export function useExplanationJob(runId: string, jobId: string) {
+/**
+ * Опрос задачи объяснения раз в 2 с, пока она в очереди или выполняется. Задачи живут в памяти API:
+ * после перезапуска статус отвечает 404 — опрос останавливается (lib/explanation.shouldPoll), как и
+ * после предела ожидания на клиенте.
+ */
+export function useExplanationJob(runId: string, jobId: string, startedAt: number | null) {
   return useQuery({
     queryKey: ['explanation-job', runId, jobId] as const,
     queryFn: ({ signal }) => api.runs.explanation(runId, jobId, signal),
     enabled: !!runId && !!jobId,
     retry: 0,
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === 'succeeded' || status === 'failed' ? false : 2000;
-    },
+    refetchInterval: (query) =>
+      shouldPoll(query.state.data?.status, query.state.status === 'error', startedAt, Date.now()) ? 2000 : false,
   });
 }
 
