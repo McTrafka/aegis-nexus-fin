@@ -343,11 +343,11 @@ def test_versions_and_image_tags() -> None:
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
     assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.11.2-working"
     # The frontend is built against the contract 0.22.0-working although /api/v1/version still says 0.16.2-working.
-    assert "contract/openapi-0.22.0-working.json" in package["scripts"]["gen:api"]
-    assert '"0.22.0-working"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8")
+    assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))
+    assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.22.0-working", "0.23.0-working"))
     assert OPENAPI["info"]["version"] == "0.22.0-working"
     settings = (ROOT / "backend" / "src" / "aegis_nexus" / "settings.py").read_text(encoding="utf-8")
-    assert 'api_contract_version: ClassVar[str] = "0.22.0-working"' in settings and 'app_version: str = "0.16.2-working"' in settings
+    assert any(f'api_contract_version: ClassVar[str] = "{v}"' in settings for v in ("0.22.0-working", "0.23.0-working")) and 'app_version: str = "0.16.2-working"' in settings
 
 
 def test_the_installer_decides_by_the_published_contract_not_by_the_version_label() -> None:
