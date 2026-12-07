@@ -1,5 +1,5 @@
 // АВТОГЕНЕРИРУЕМЫЙ ФАЙЛ — не редактировать вручную.
-// Источник: AEGIS NEXUS API 0.22.0-working (OpenAPI 3.1.0)
+// Источник: AEGIS NEXUS API 0.23.0-working (OpenAPI 3.1.0)
 // Обновление: npm run gen:api
 
 export interface components {
@@ -57,6 +57,8 @@ export interface components {
       residual_likelihood?: number | null;
       residual_impact?: number | null;
       rationale?: string | null;
+      annual_frequency?: string | null;
+      residual_annual_frequency?: string | null;
     };
     AssessmentPage: {
       items: (components["schemas"]["AssessmentRead"])[];
@@ -75,6 +77,8 @@ export interface components {
       residual_score: number | null;
       residual_band: string | null;
       rationale: string | null;
+      annual_frequency?: string | null;
+      residual_annual_frequency?: string | null;
       checksum: string;
       assessed_by: string;
       assessed_at: string;
@@ -88,6 +92,34 @@ export interface components {
     BooleanTransform: {
       kind: "boolean";
       missing: "false" | "true" | "category";
+    };
+    BusinessServiceFinancialsPage: {
+      items: (components["schemas"]["BusinessServiceFinancialsRead"])[];
+      total: number;
+    };
+    /** Financial parameters of one business service (0.23.0). A service without a row has all amounts null. */
+    BusinessServiceFinancialsRead: {
+      service_id: string;
+      external_key: string;
+      name: string;
+      rto_target_minutes: number | null;
+      currency: "KZT";
+      revenue_loss_per_hour_kzt: string | null;
+      data_loss_cost_per_hour_kzt: string | null;
+      incident_fixed_cost_kzt: string | null;
+      rto_breach_penalty_kzt: string | null;
+      is_synthetic: boolean;
+      row_version: number | null;
+      updated_by: string | null;
+      updated_at: string | null;
+    };
+    BusinessServiceFinancialsWrite: {
+      revenue_loss_per_hour_kzt?: string | null;
+      data_loss_cost_per_hour_kzt?: string | null;
+      incident_fixed_cost_kzt?: string | null;
+      rto_breach_penalty_kzt?: string | null;
+      is_synthetic?: boolean;
+      expected_row_version?: number | null;
     };
     BusinessServicePage: {
       items: (components["schemas"]["BusinessServiceRead"])[];
@@ -128,9 +160,74 @@ export interface components {
       shock_strength: string;
       target_component_ids: (string)[];
     };
+    ComparisonComponentDelta: {
+      component_id: string;
+      failure_frequency_reduction: string;
+      [key: string]: unknown;
+    };
     ComparisonCreate: {
       baseline_run_id: string;
       treated_run_id: string;
+      annual_frequency?: string | null;
+      risk_id?: string | null;
+    };
+    /** POST /simulation-comparisons: the paired comparison document (PAIRED-SEED-1.0) plus the financial block. */
+    ComparisonDocument: {
+      schema_version: string;
+      method_version: string;
+      paired: boolean;
+      synthetic_only: boolean;
+      baseline_run_id: string;
+      treated_run_id: string;
+      control_set?: {
+        [key: string]: unknown;
+      } | null;
+      impact_score: components["schemas"]["ComparisonImpactScore"];
+      quantile_reduction: {
+        [key: string]: string;
+      };
+      service_deltas: (components["schemas"]["ComparisonServiceDelta"])[];
+      component_deltas: (components["schemas"]["ComparisonComponentDelta"])[];
+      assumptions: (string)[];
+      financial?: components["schemas"]["ComparisonFinancial"] | null;
+      [key: string]: unknown;
+    };
+    /** ALE reduction, ROSI and payback of a baseline/treated comparison (FIN-1.0 section 5). Since 0.23.0-working. */
+    ComparisonFinancial: {
+      method_version: string;
+      currency: "KZT";
+      annual_frequency: string;
+      annual_frequency_source: "request" | "risk_assessment" | "risk_likelihood_scale" | "assumed_one_per_year";
+      risk_id?: string | null;
+      baseline_loss_kzt?: string | null;
+      treated_loss_kzt?: string | null;
+      loss_reduction_kzt?: string | null;
+      baseline_ale_kzt?: string | null;
+      treated_ale_kzt?: string | null;
+      ale_reduction_kzt?: string | null;
+      implementation_cost_kzt?: string | null;
+      annual_maintenance_kzt?: string | null;
+      first_year_cost_kzt?: string | null;
+      rosi?: string | null;
+      rosi_percent?: string | null;
+      payback_years?: string | null;
+      pays_back?: boolean;
+      notes?: (string)[];
+      [key: string]: unknown;
+    };
+    ComparisonImpactScore: {
+      baseline: string;
+      treated: string;
+      absolute_reduction: string;
+      relative_reduction_percent: string;
+      improved: boolean;
+      [key: string]: unknown;
+    };
+    ComparisonServiceDelta: {
+      service_id: string;
+      availability_change: string;
+      impact_reduction: string;
+      [key: string]: unknown;
     };
     ComponentCreate: {
       external_key: string;
@@ -201,6 +298,24 @@ export interface components {
       model_id: string;
       name: string;
       effects: (components["schemas"]["ControlEffectCreate"])[];
+    };
+    /** Financial parameters of a control set (0.23.0). A set without a row has both amounts null. */
+    ControlSetFinancialsRead: {
+      control_set_id: string;
+      model_id: string;
+      currency: "KZT";
+      implementation_cost_kzt: string | null;
+      annual_maintenance_kzt: string | null;
+      is_synthetic: boolean;
+      row_version: number | null;
+      updated_by: string | null;
+      updated_at: string | null;
+    };
+    ControlSetFinancialsWrite: {
+      implementation_cost_kzt?: string | null;
+      annual_maintenance_kzt?: string | null;
+      is_synthetic?: boolean;
+      expected_row_version?: number | null;
     };
     ControlSetPage: {
       items: (components["schemas"]["ControlSetRead"])[];
@@ -691,6 +806,69 @@ export interface components {
       split: components["schemas"]["FeatureMappingSplit"];
       columns: (components["schemas"]["FeatureMappingColumn"])[];
     };
+    FinancialControlSetParams: {
+      control_set_id: string;
+      implementation_cost_kzt?: string | null;
+      annual_maintenance_kzt?: string | null;
+      is_synthetic?: boolean;
+      row_version?: number | null;
+      [key: string]: unknown;
+    };
+    /** Parameters copied into the result at launch: the result stays immutable with its parameters. */
+    FinancialParamsSnapshot: {
+      services: (components["schemas"]["FinancialServiceParams"])[];
+      control_set?: components["schemas"]["FinancialControlSetParams"] | null;
+      [key: string]: unknown;
+    };
+    FinancialServiceMonteCarlo: {
+      mean_kzt?: string | null;
+      p50_kzt?: string | null;
+      p90_kzt?: string | null;
+      p95_kzt?: string | null;
+      affected_share?: string | null;
+      unrecovered_share?: string | null;
+      rto_breach_share?: string | null;
+      [key: string]: unknown;
+    };
+    FinancialServiceParams: {
+      service_id: string;
+      revenue_loss_per_hour_kzt?: string | null;
+      data_loss_cost_per_hour_kzt?: string | null;
+      incident_fixed_cost_kzt?: string | null;
+      rto_breach_penalty_kzt?: string | null;
+      is_synthetic?: boolean;
+      row_version?: number | null;
+      [key: string]: unknown;
+    };
+    FinancialServiceResult: {
+      service_id: string;
+      status: "calculated" | "no_parameters";
+      affected?: boolean | null;
+      downtime_minutes?: string | null;
+      downtime_hours?: string | null;
+      unrecovered_to_horizon?: boolean | null;
+      rto_target_minutes?: number | null;
+      rto_breached?: boolean | null;
+      revenue_loss_kzt?: string | null;
+      rto_breach_penalty_kzt?: string | null;
+      incident_fixed_cost_kzt?: string | null;
+      loss_kzt?: string | null;
+      missing_parameters?: (string)[];
+      data_loss?: "not_calculated";
+      monte_carlo?: components["schemas"]["FinancialServiceMonteCarlo"] | null;
+      [key: string]: unknown;
+    };
+    FinancialTotal: {
+      loss_kzt?: string | null;
+      mean_kzt?: string | null;
+      p50_kzt?: string | null;
+      p90_kzt?: string | null;
+      p95_kzt?: string | null;
+      services_calculated: number;
+      services_without_parameters: number;
+      complete: boolean;
+      [key: string]: unknown;
+    };
     HTTPValidationError: {
       detail?: (components["schemas"]["ValidationError"])[];
     };
@@ -1033,6 +1211,21 @@ export interface components {
       overdue_actions: number;
       open_actions: number;
     };
+    /** ALE of a risk (FIN-1.0 section 4). Calculated when the risk is read, not stored. Since 0.23.0-working. */
+    RiskFinancial: {
+      method_version: string;
+      currency: "KZT";
+      single_loss_kzt?: string | null;
+      annual_frequency?: string | null;
+      annual_frequency_source?: "assessment" | "likelihood_scale" | null;
+      ale_kzt?: string | null;
+      residual_annual_frequency?: string | null;
+      residual_annual_frequency_source?: "assessment" | "likelihood_scale" | null;
+      residual_ale_kzt?: string | null;
+      ale_reduction_kzt?: string | null;
+      notes?: (string)[];
+      [key: string]: unknown;
+    };
     RiskPage: {
       items: (components["schemas"]["RiskRead"])[];
       total: number;
@@ -1052,6 +1245,7 @@ export interface components {
       source_run_id: string | null;
       version_no: number;
       asset_ids: (string)[];
+      financial?: components["schemas"]["RiskFinancial"] | null;
       latest_inherent_score: number | null;
       latest_inherent_band: string | null;
       latest_residual_score: number | null;
@@ -1190,6 +1384,18 @@ export interface components {
       mandatory: boolean;
       weight: string;
     };
+    /** Financial block of a result document (FIN-1.0 section 3). Since 0.23.0-working. */
+    SimulationFinancial: {
+      method_version: string;
+      currency: "KZT";
+      mode: "deterministic" | "monte_carlo";
+      is_synthetic: boolean;
+      params_snapshot: components["schemas"]["FinancialParamsSnapshot"];
+      services: (components["schemas"]["FinancialServiceResult"])[];
+      total: components["schemas"]["FinancialTotal"];
+      notes?: (string)[];
+      [key: string]: unknown;
+    };
     /** GET /simulation-runs/{run_id}/result: the stored result document plus fields added when read. */
     SimulationResultDocument: {
       run_id: string;
@@ -1197,6 +1403,7 @@ export interface components {
       validation_status: string;
       execution_semantics?: components["schemas"]["ExecutionSemantics"] | null;
       monte_carlo?: components["schemas"]["MonteCarloSummary"] | null;
+      financial?: components["schemas"]["SimulationFinancial"] | null;
       [key: string]: unknown;
     };
     SplitFractions: {

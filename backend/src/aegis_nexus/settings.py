@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # are database security hardening releases (migrations 0013 and 0014) with byte-identical
     # operations and schemas, so the published contract stays 0.16.0-working;
     # /api/v1/version reports app_version.
-    api_contract_version: ClassVar[str] = "0.22.0-working"
+    api_contract_version: ClassVar[str] = "0.23.0-working"
     app_version: str = "0.16.2-working"
     document_status: str = "IN REVIEW"
     environment: str = "demo"

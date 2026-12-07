@@ -197,8 +197,8 @@ def test_versions_and_image_tags() -> None:
     assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.11.2-working"
     assert f"image: {NEW_FRONTEND}".encode() in published("compose.backend.yaml")
     # The OpenAPI contract of the frontend is unchanged.
-    assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.16.0-working.json", "contract/openapi-0.17.0-working.json", "contract/openapi-0.18.0-working.json", "contract/openapi-0.19.0-working.json", "contract/openapi-0.20.0-working.json", "contract/openapi-0.21.0-working.json", "contract/openapi-0.22.0-working.json"))  # 0.17.0: LLM draft
-    assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.16.0-working", "0.17.0-working", "0.18.0-working", "0.19.0-working", "0.20.0-working", "0.21.0-working", "0.22.0-working"))
+    assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.16.0-working.json", "contract/openapi-0.17.0-working.json", "contract/openapi-0.18.0-working.json", "contract/openapi-0.19.0-working.json", "contract/openapi-0.20.0-working.json", "contract/openapi-0.21.0-working.json", "contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))  # 0.17.0: LLM draft
+    assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.16.0-working", "0.17.0-working", "0.18.0-working", "0.19.0-working", "0.20.0-working", "0.21.0-working", "0.22.0-working", "0.23.0-working"))
 
 
 @pytest.mark.parametrize("name", sorted(PUBLISHED))

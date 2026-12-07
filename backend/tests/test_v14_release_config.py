@@ -21,7 +21,7 @@ def test_release_versions_and_image_tags() -> None:
     assert services["frontend"]["image"] == "aegis-nexus-frontend:0.11.2-working"
     package = (ROOT / "frontend" / "package.json").read_text(encoding="utf-8")
     assert '"version": "0.11.2-working"' in package
-    assert "contract/openapi-0.22.0-working.json" in package
+    assert "contract/openapi-0.23.0-working.json" in package
 
 
 @pytest.mark.parametrize("name", ["api", "frontend"])

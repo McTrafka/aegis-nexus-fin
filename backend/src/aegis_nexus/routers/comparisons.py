@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
 
 from aegis_nexus.audit import append_audit
@@ -12,6 +13,12 @@ from aegis_nexus.auth import AuthenticatedUser, validate_csrf
 from aegis_nexus.authorization import require_permission
 from aegis_nexus.comparison import compare_results
 from aegis_nexus.database import get_engine
+from aegis_nexus.financials import (
+    ComparisonDocument,
+    FrequencyInput,
+    check_frequency_range,
+    comparison_selector_check,
+)
 from aegis_nexus.export_service import comparison_csv_export, content_sha256, json_export
 from aegis_nexus.permissions import Permission
 from aegis_nexus.problem import ProblemException
@@ -33,6 +40,27 @@ class ComparisonCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     baseline_run_id: UUID
     treated_run_id: UUID
+    annual_frequency: FrequencyInput | None = Field(
+        default=None,
+        description=(
+            "Since 0.23.0-working: events per year for the ALE/ROSI estimate (0..1000, up to 4 fraction digits); "
+            "mutually exclusive with risk_id; when neither is given 1 event per year is assumed"
+        ),
+    )
+    risk_id: UUID | None = Field(
+        default=None,
+        description="Since 0.23.0-working: take the event frequency from the latest assessment of this risk; mutually exclusive with annual_frequency",
+    )
+
+    @field_validator("annual_frequency")
+    @classmethod
+    def frequency_in_range(cls, value: str | None) -> str | None:
+        return check_frequency_range(value)
+
+    @model_validator(mode="after")
+    def one_frequency_source(self) -> "ComparisonCreate":
+        comparison_selector_check(self.annual_frequency, self.risk_id)
+        return self
 
 
 def _comparison_run(connection, run_id: UUID, organization_id: UUID):
@@ -110,12 +138,23 @@ def _build_comparison(
     return document, baseline, treated
 
 
-@router.post("/simulation-comparisons")
+def _jsonable(value: Any) -> Any:
+    """Decimal -> text, the way the JSON reply has always carried them, so the typed document validates."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+@router.post("/simulation-comparisons", response_model=ComparisonDocument)
 def create_comparison(
     payload: ComparisonCreate,
     request: Request,
     user: ComparisonCreator,
-) -> dict[str, Any]:
+) -> ComparisonDocument:
     validate_csrf(request, user)
     with get_engine().begin() as connection:
         document, baseline, treated = _build_comparison(
@@ -135,7 +174,7 @@ def create_comparison(
                 "control_set_id": str(treated["control_set_id"]),
             },
         )
-    return document
+    return ComparisonDocument.model_validate(_jsonable(document))
 
 
 @router.post("/simulation-comparisons/export")

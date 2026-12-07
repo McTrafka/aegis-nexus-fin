@@ -29,8 +29,8 @@ function render(frontendOpenapi = OPENAPI_VERSION) {
 }
 
 describe('Настройки → Система', () => {
-  it('контракт backend 1.0 · заморожено и OpenAPI frontend 0.22.0-working: без «Обновите frontend»', () => {
-    expect(OPENAPI_VERSION).toBe('0.22.0-working');
+  it('контракт backend 1.0 · заморожено и OpenAPI frontend 0.23.0-working: без «Обновите frontend»', () => {
+    expect(OPENAPI_VERSION).toBe('0.23.0-working');
     const html = render();
     expect(html).not.toContain('Обновите frontend');
     expect(html).not.toContain('notice--warn');
@@ -39,7 +39,7 @@ describe('Настройки → Система', () => {
   it('обе версии видимы как информационные значения', () => {
     const html = render();
     expect(html).toContain('1.0 · заморожено');
-    expect(html).toContain('0.22.0-working');
+    expect(html).toContain('0.23.0-working');
     expect(html).toContain('Контракт API backend');
     expect(html).toContain('OpenAPI сборки frontend');
   });

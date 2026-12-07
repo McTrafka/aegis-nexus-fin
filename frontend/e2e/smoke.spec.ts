@@ -88,7 +88,7 @@ test('чек-лист приёмки: от входа до выхода', async 
 
   // Настройки
   await pg.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('link', { name: /^Система/ }).click();
-  await expect(pg.getByText('0.22.0-working').first()).toBeVisible();
+  await expect(pg.getByText('0.23.0-working').first()).toBeVisible();
   await expect(pg.getByText('работает', { exact: true }).first()).toBeVisible();
   await expect(pg.getByText('Максимум повторов расчёта')).toBeVisible();
   await pg.getByText('Технические значения').first().click();

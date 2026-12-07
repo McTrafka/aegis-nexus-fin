@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import spec from '../../contract/openapi-0.22.0-working.json';
+import spec from '../../contract/openapi-0.23.0-working.json';
 import type { ExperimentalReadinessRead } from '../api/types';
 import { EXPERIMENT_LABEL, experimentGate, failureLabel, metricSummary, runMetrics } from './experimentalTraining';
 

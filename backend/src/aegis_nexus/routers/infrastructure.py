@@ -20,6 +20,12 @@ from aegis_nexus.auth import (
 )
 from aegis_nexus.authorization import require_permission
 from aegis_nexus.database import get_engine
+from aegis_nexus.financials import (
+    BusinessServiceFinancialsPage,
+    BusinessServiceFinancialsRead,
+    BusinessServiceFinancialsWrite,
+    format_money,
+)
 from aegis_nexus.graph_validation import GraphEdge, validate_dag
 from aegis_nexus.model_lifecycle import (
     clone_model_version,
@@ -32,6 +38,7 @@ from aegis_nexus.model_lifecycle import (
 from aegis_nexus.permissions import Permission, has_permission
 from aegis_nexus.problem import ProblemException
 from aegis_nexus.settings import get_settings
+from aegis_nexus.simulation_service import canonical_hash
 
 
 router = APIRouter(prefix="/models", tags=["Models"])
@@ -868,6 +875,185 @@ def list_business_services(
         limit=limit,
         offset=offset,
     )
+
+
+_SERVICE_FINANCIALS_SELECT = """
+    SELECT bs.id AS service_id, bs.external_key, bs.name, bs.rto_target_minutes,
+           f.revenue_loss_per_hour_kzt, f.data_loss_cost_per_hour_kzt,
+           f.incident_fixed_cost_kzt, f.rto_breach_penalty_kzt,
+           COALESCE(f.is_synthetic, false) AS is_synthetic,
+           f.row_version, f.updated_by, f.updated_at
+    FROM business_service bs
+    LEFT JOIN business_service_financials f ON f.service_id = bs.id
+    WHERE bs.model_id = :model_id
+"""
+_SERVICE_FINANCIAL_FIELDS = (
+    "revenue_loss_per_hour_kzt",
+    "data_loss_cost_per_hour_kzt",
+    "incident_fixed_cost_kzt",
+    "rto_breach_penalty_kzt",
+)
+
+
+def _service_financials_read(row) -> BusinessServiceFinancialsRead:
+    values = dict(row)
+    for field in _SERVICE_FINANCIAL_FIELDS:
+        values[field] = format_money(values[field])
+    return BusinessServiceFinancialsRead(currency="KZT", **values)
+
+
+def _service_financials_snapshot(service_id: UUID, model_id: UUID, row) -> dict[str, object]:
+    """Row snapshot for the audit hashes (timestamps left out, amounts as 2-digit strings)."""
+    snapshot: dict[str, object] = {"service_id": str(service_id), "model_id": str(model_id)}
+    for field in _SERVICE_FINANCIAL_FIELDS:
+        snapshot[field] = format_money(row[field])
+    snapshot["is_synthetic"] = row["is_synthetic"]
+    snapshot["row_version"] = row["row_version"]
+    return snapshot
+
+
+@router.get("/{model_id}/business-services/financials", response_model=BusinessServiceFinancialsPage)
+def list_business_service_financials(
+    model_id: UUID,
+    request: Request,
+    user: CurrentUser,
+) -> BusinessServiceFinancialsPage:
+    """0.23.0 (FIN-1.0): financial parameters of every business service of the model (services without a row
+    have null amounts and row_version null); same access as the business services."""
+    with get_engine().connect() as connection:
+        model = _require_model(connection, model_id, user)
+        _require_content_read(user, request, model["status"])
+        rows = connection.execute(
+            text(_SERVICE_FINANCIALS_SELECT + " ORDER BY bs.external_key"),
+            {"model_id": model_id},
+        ).mappings().all()
+    items = [_service_financials_read(row) for row in rows]
+    return BusinessServiceFinancialsPage(items=items, total=len(items))
+
+
+def _financials_conflict(current_row_version: int | None) -> ProblemException:
+    return ProblemException(
+        status=409,
+        code="financials.version_conflict",
+        title="Financial parameters version conflict",
+        detail="The financial parameters changed after they were read",
+        extra={"current_row_version": current_row_version},
+    )
+
+
+@router.put(
+    "/{model_id}/business-services/{service_id}/financials",
+    response_model=BusinessServiceFinancialsRead,
+)
+def put_business_service_financials(
+    model_id: UUID,
+    service_id: UUID,
+    payload: BusinessServiceFinancialsWrite,
+    request: Request,
+    user: ModelEditor,
+) -> BusinessServiceFinancialsRead:
+    """0.23.0 (FIN-1.0): create or update the financial parameters of a business service with optimistic
+    concurrency (expected_row_version). Allowed for any model status except archived."""
+    validate_csrf(request, user)
+    amounts = {field: getattr(payload, field) for field in _SERVICE_FINANCIAL_FIELDS}
+    with get_engine().begin() as connection:
+        model = _require_model(connection, model_id, user, lock=True)
+        if model["status"] == "archived":
+            raise ProblemException(
+                status=409,
+                code="financials.model_archived",
+                title="Model is archived",
+                detail="Financial parameters of an archived model cannot be changed",
+            )
+        service = connection.execute(
+            text("SELECT id FROM business_service WHERE id = :service_id AND model_id = :model_id"),
+            {"service_id": service_id, "model_id": model_id},
+        ).one_or_none()
+        if service is None:
+            raise ProblemException(
+                status=404,
+                code="business_service.not_found",
+                title="Business service not found",
+                detail="The requested business service was not found in this model",
+            )
+        current = connection.execute(
+            text(
+                """
+                SELECT revenue_loss_per_hour_kzt, data_loss_cost_per_hour_kzt,
+                       incident_fixed_cost_kzt, rto_breach_penalty_kzt, is_synthetic, row_version
+                FROM business_service_financials
+                WHERE service_id = :service_id FOR UPDATE
+                """
+            ),
+            {"service_id": service_id},
+        ).mappings().one_or_none()
+        params = {
+            "service_id": service_id,
+            "model_id": model_id,
+            "organization_id": user.organization_id,
+            "user_id": user.id,
+            "is_synthetic": payload.is_synthetic,
+            **amounts,
+        }
+        if current is None:
+            if payload.expected_row_version is not None:
+                raise _financials_conflict(None)
+            connection.execute(
+                text(
+                    """
+                    INSERT INTO business_service_financials (
+                        service_id, model_id, organization_id,
+                        revenue_loss_per_hour_kzt, data_loss_cost_per_hour_kzt,
+                        incident_fixed_cost_kzt, rto_breach_penalty_kzt,
+                        is_synthetic, row_version, updated_by
+                    ) VALUES (
+                        :service_id, :model_id, :organization_id,
+                        :revenue_loss_per_hour_kzt, :data_loss_cost_per_hour_kzt,
+                        :incident_fixed_cost_kzt, :rto_breach_penalty_kzt,
+                        :is_synthetic, 1, :user_id
+                    )
+                    """
+                ),
+                params,
+            )
+            before_hash = None
+        else:
+            if payload.expected_row_version != current["row_version"]:
+                raise _financials_conflict(current["row_version"])
+            connection.execute(
+                text(
+                    """
+                    UPDATE business_service_financials SET
+                        revenue_loss_per_hour_kzt = :revenue_loss_per_hour_kzt,
+                        data_loss_cost_per_hour_kzt = :data_loss_cost_per_hour_kzt,
+                        incident_fixed_cost_kzt = :incident_fixed_cost_kzt,
+                        rto_breach_penalty_kzt = :rto_breach_penalty_kzt,
+                        is_synthetic = :is_synthetic,
+                        row_version = row_version + 1,
+                        updated_by = :user_id
+                    WHERE service_id = :service_id
+                    """
+                ),
+                params,
+            )
+            before_hash = canonical_hash(_service_financials_snapshot(service_id, model_id, current))
+        row = connection.execute(
+            text(_SERVICE_FINANCIALS_SELECT + " AND bs.id = :service_id"),
+            {"model_id": model_id, "service_id": service_id},
+        ).mappings().one()
+        append_audit(
+            connection,
+            user=user,
+            action="business_service_financials.update",
+            object_type="business_service_financials",
+            object_id=service_id,
+            result="success",
+            correlation_id=request.state.correlation_id,
+            before_hash=before_hash,
+            after_hash=canonical_hash(_service_financials_snapshot(service_id, model_id, row)),
+            details={"model_id": str(model_id), "row_version": row["row_version"], "created": current is None},
+        )
+    return _service_financials_read(row)
 
 
 @router.post("/{model_id}/components", response_model=ComponentRead, status_code=201)

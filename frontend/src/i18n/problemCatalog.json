@@ -47,6 +47,15 @@
         "A valid session is required"
       ]
     },
+    "business_service.not_found": {
+      "statuses": [
+        404
+      ],
+      "title": "Business service not found",
+      "details": [
+        "The requested business service was not found in this model"
+      ]
+    },
     "comparison.control_pair_required": {
       "statuses": [
         409
@@ -189,6 +198,24 @@
       "title": "Dependency not found",
       "details": [
         "The requested dependency was not found"
+      ]
+    },
+    "financials.model_archived": {
+      "statuses": [
+        409
+      ],
+      "title": "Model is archived",
+      "details": [
+        "Financial parameters of an archived model cannot be changed"
+      ]
+    },
+    "financials.version_conflict": {
+      "statuses": [
+        409
+      ],
+      "title": "Financial parameters version conflict",
+      "details": [
+        "The financial parameters changed after they were read"
       ]
     },
     "graph.invalid": {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ControlSetRead, ModelRead, ParameterSetRead, RunCreate, RunRead, ScenarioVersionRead } from '../api/types';
 import { validateRequest, type OpenApiDoc } from '../api/openapiValidator';
 import { can } from '../auth/rbac';
-import spec from '../../contract/openapi-0.22.0-working.json';
+import spec from '../../contract/openapi-0.23.0-working.json';
 import {
   bodyFingerprint,
   buildRunCreate,

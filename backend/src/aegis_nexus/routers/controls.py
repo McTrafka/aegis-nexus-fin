@@ -14,6 +14,11 @@ from aegis_nexus.audit import append_audit
 from aegis_nexus.auth import AuthenticatedUser, validate_csrf
 from aegis_nexus.authorization import require_permission
 from aegis_nexus.database import get_engine
+from aegis_nexus.financials import (
+    ControlSetFinancialsRead,
+    ControlSetFinancialsWrite,
+    format_money,
+)
 from aegis_nexus.permissions import Permission
 from aegis_nexus.problem import ProblemException
 from aegis_nexus.simulation_foundation import ControlEffect, validate_control_effects
@@ -174,6 +179,16 @@ def _require_if_match(supplied: str | None, current: str) -> None:
             detail="The resource changed after it was read",
             extra={"current_etag": current},
         )
+
+
+def _financials_conflict(current_row_version: int | None) -> ProblemException:
+    return ProblemException(
+        status=409,
+        code="financials.version_conflict",
+        title="Financial parameters version conflict",
+        detail="The financial parameters changed after they were read",
+        extra={"current_row_version": current_row_version},
+    )
 
 
 def _protective_control_row(connection, control_id: UUID, organization_id: UUID, *, lock=False):
@@ -654,6 +669,157 @@ def list_control_set_effects(control_set_id: UUID, user: ControlReader) -> Contr
         for effect in snapshot["effects"]
     ]
     return ControlEffectPage(items=items, total=len(items))
+
+
+_CONTROL_SET_FINANCIAL_FIELDS = ("implementation_cost_kzt", "annual_maintenance_kzt")
+_CONTROL_SET_FINANCIALS_SELECT = """
+    SELECT cs.id AS control_set_id, cs.model_id,
+           f.implementation_cost_kzt, f.annual_maintenance_kzt,
+           COALESCE(f.is_synthetic, false) AS is_synthetic,
+           f.row_version, f.updated_by, f.updated_at
+    FROM control_set cs
+    LEFT JOIN control_set_financials f ON f.control_set_id = cs.id
+    WHERE cs.id = :control_set_id AND cs.organization_id = :organization_id
+"""
+
+
+def _control_set_financials_row(connection, control_set_id: UUID, organization_id: UUID):
+    row = connection.execute(
+        text(_CONTROL_SET_FINANCIALS_SELECT),
+        {"control_set_id": control_set_id, "organization_id": organization_id},
+    ).mappings().one_or_none()
+    if row is None:
+        raise ProblemException(
+            status=404,
+            code="control_set.not_found",
+            title="Control set not found",
+            detail="The requested control set was not found",
+        )
+    return row
+
+
+def _control_set_financials_read(row) -> ControlSetFinancialsRead:
+    values = dict(row)
+    for field in _CONTROL_SET_FINANCIAL_FIELDS:
+        values[field] = format_money(values[field])
+    return ControlSetFinancialsRead(currency="KZT", **values)
+
+
+def _control_set_financials_snapshot(row) -> dict[str, object]:
+    """Row snapshot for the audit hashes (timestamps left out, amounts as 2-digit strings)."""
+    snapshot: dict[str, object] = {"control_set_id": str(row["control_set_id"]), "model_id": str(row["model_id"])}
+    for field in _CONTROL_SET_FINANCIAL_FIELDS:
+        snapshot[field] = format_money(row[field])
+    snapshot["is_synthetic"] = row["is_synthetic"]
+    snapshot["row_version"] = row["row_version"]
+    return snapshot
+
+
+@router.get("/control-sets/{control_set_id}/financials", response_model=ControlSetFinancialsRead)
+def get_control_set_financials(control_set_id: UUID, user: ControlReader) -> ControlSetFinancialsRead:
+    """0.23.0 (FIN-1.0): implementation and maintenance cost of a control set; null amounts and row_version
+    when no parameters were saved yet. Same access as GET /control-sets/{id}."""
+    with get_engine().connect() as connection:
+        row = _control_set_financials_row(connection, control_set_id, user.organization_id)
+    return _control_set_financials_read(row)
+
+
+@router.put("/control-sets/{control_set_id}/financials", response_model=ControlSetFinancialsRead)
+def put_control_set_financials(
+    control_set_id: UUID,
+    payload: ControlSetFinancialsWrite,
+    request: Request,
+    user: ControlEditor,
+) -> ControlSetFinancialsRead:
+    """0.23.0 (FIN-1.0): create or update the financial parameters of a control set with optimistic
+    concurrency (expected_row_version). Allowed unless the model of the set is archived."""
+    validate_csrf(request, user)
+    amounts = {field: getattr(payload, field) for field in _CONTROL_SET_FINANCIAL_FIELDS}
+    with get_engine().begin() as connection:
+        header = _control_set_row(connection, control_set_id, user.organization_id, lock=True)
+        if header is None:
+            raise ProblemException(
+                status=404,
+                code="control_set.not_found",
+                title="Control set not found",
+                detail="The requested control set was not found",
+            )
+        model_status = connection.execute(
+            text("SELECT status::text FROM infrastructure_model WHERE id = :id FOR SHARE"),
+            {"id": header["model_id"]},
+        ).scalar_one()
+        if model_status == "archived":
+            raise ProblemException(
+                status=409,
+                code="financials.model_archived",
+                title="Model is archived",
+                detail="Financial parameters of an archived model cannot be changed",
+            )
+        before = _control_set_financials_row(connection, control_set_id, user.organization_id)
+        params = {
+            "control_set_id": control_set_id,
+            "model_id": header["model_id"],
+            "organization_id": user.organization_id,
+            "user_id": user.id,
+            "is_synthetic": payload.is_synthetic,
+            **amounts,
+        }
+        if before["row_version"] is None:
+            if payload.expected_row_version is not None:
+                raise _financials_conflict(None)
+            connection.execute(
+                text(
+                    """
+                    INSERT INTO control_set_financials (
+                        control_set_id, model_id, organization_id,
+                        implementation_cost_kzt, annual_maintenance_kzt,
+                        is_synthetic, row_version, updated_by
+                    ) VALUES (
+                        :control_set_id, :model_id, :organization_id,
+                        :implementation_cost_kzt, :annual_maintenance_kzt,
+                        :is_synthetic, 1, :user_id
+                    )
+                    """
+                ),
+                params,
+            )
+            before_hash = None
+        else:
+            if payload.expected_row_version != before["row_version"]:
+                raise _financials_conflict(before["row_version"])
+            connection.execute(
+                text(
+                    """
+                    UPDATE control_set_financials SET
+                        implementation_cost_kzt = :implementation_cost_kzt,
+                        annual_maintenance_kzt = :annual_maintenance_kzt,
+                        is_synthetic = :is_synthetic,
+                        row_version = row_version + 1,
+                        updated_by = :user_id
+                    WHERE control_set_id = :control_set_id
+                    """
+                ),
+                params,
+            )
+            before_hash = canonical_hash(_control_set_financials_snapshot(before))
+        after = _control_set_financials_row(connection, control_set_id, user.organization_id)
+        append_audit(
+            connection,
+            user=user,
+            action="control_set_financials.update",
+            object_type="control_set_financials",
+            object_id=control_set_id,
+            result="success",
+            correlation_id=request.state.correlation_id,
+            before_hash=before_hash,
+            after_hash=canonical_hash(_control_set_financials_snapshot(after)),
+            details={
+                "model_id": str(header["model_id"]),
+                "row_version": after["row_version"],
+                "created": before["row_version"] is None,
+            },
+        )
+    return _control_set_financials_read(after)
 
 
 @router.post("/control-sets/{control_set_id}/publish", response_model=ControlSetRead)

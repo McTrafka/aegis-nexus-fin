@@ -4,7 +4,7 @@ import { ApiError } from '../api/problem';
 import { csvCell, toCsv } from './csv';
 import { shortChecksum, shortId } from './format';
 import { can, knownOperations, userRoles } from '../auth/rbac';
-import spec from '../../contract/openapi-0.22.0-working.json';
+import spec from '../../contract/openapi-0.23.0-working.json';
 
 describe('csv', () => {
   it('экранирует кавычки, запятые и переводы строк', () => {
