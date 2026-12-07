@@ -28,7 +28,7 @@ MIGRATIONS = [
     "0009_external_training_mapping.sql", "0010_external_mapping_continuous_target.sql",
     "0011_external_dataset_reprofiling.sql", "0012_external_training_prep_worker.sql",
     "0013_security_definer_hardening.sql", "0014_security_definer_owner_hardening.sql", "0015_dataset_use_infrastructure_import.sql",
-    "0016_import_dataset_commit_guard.sql", "0017_experimental_external_training.sql",
+    "0016_import_dataset_commit_guard.sql", "0017_experimental_external_training.sql", "0018_financial_parameters.sql",
 ]
 DBNAME = "aegis_e2e"
 ACCOUNTS = (("e2e-uploader", "Analyst"), ("e2e-reviewer-1", "Admin"), ("e2e-reviewer-2", "Admin"))

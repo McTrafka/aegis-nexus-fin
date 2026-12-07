@@ -200,7 +200,9 @@ def test_versions_match_the_repository() -> None:
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
     assert f"image: {API_IMAGE}" in backend and "AEGIS_APP_VERSION: 0.16.2-working" in backend
     defined = sorted({p.name[:4] for p in (ROOT / "migrations").iterdir()})
-    assert " ".join(defined) == "0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0017"
+    # the 0.22.0 installer ships 0001-0017; later forward-only migrations (0018+, FIN-1.0) come with later releases
+    assert " ".join(defined[:17]) == "0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0017"
+    assert all(version > "0017" for version in defined[17:])
 
 
 def test_only_the_api_is_built_and_recreated_no_migration_no_role_changes() -> None:
