@@ -7257,7 +7257,7 @@
               }
             ],
             "title": "Risk Id",
-            "description": "Since 0.23.0-working: take the event frequency from the latest assessment of this risk; mutually exclusive with annual_frequency"
+            "description": "Since 0.23.0-working: take the event frequency from the latest assessment of this risk (404 comparison.risk_not_found outside the organization, 409 comparison.risk_not_assessed without an assessment); mutually exclusive with annual_frequency"
           }
         },
         "additionalProperties": false,
@@ -7566,9 +7566,16 @@
             "description": "2 fraction digits; null when the measures do not pay back"
           },
           "pays_back": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Pays Back",
-            "default": false
+            "description": "false: the ALE reduction does not cover the maintenance; null when the control costs are not set"
           },
           "notes": {
             "items": {
@@ -11956,9 +11963,16 @@
             "title": "Annual Maintenance Kzt"
           },
           "is_synthetic": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Is Synthetic",
-            "default": false
+            "description": "null when the control set had no parameters row"
           },
           "row_version": {
             "anyOf": [
@@ -12165,9 +12179,16 @@
             "title": "Rto Breach Penalty Kzt"
           },
           "is_synthetic": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Is Synthetic",
-            "default": false
+            "description": "null when the service had no parameters row"
           },
           "row_version": {
             "anyOf": [
