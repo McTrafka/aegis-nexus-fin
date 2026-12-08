@@ -96,6 +96,8 @@ export function formatKztCompact(value: Decimalish): string {
   const unit: MsgKey = shift === 12 ? 'fin.unitTrillion' : shift === 9 ? 'fin.unitBillion' : 'fin.unitMillion';
   const scaled: Parsed = { negative: p.negative, int: p.int.slice(0, digits - shift), frac: p.int.slice(digits - shift) + p.frac };
   const r = roundParsed(scaled, 1);
+  // округление до 1000 млн → следующая единица: 999 960 000 → «1 млрд ₸», а не «1000 млн ₸»
+  if (r.int.length > 3 && shift < 12) return formatKztCompact(`${p.negative ? '-' : ''}${r.int}${'0'.repeat(shift)}`);
   const { decimal } = separators();
   const body = r.frac === '0' ? r.int : `${r.int}${decimal}${r.frac}`;
   return `${p.negative ? '-' : ''}${body}${NBSP}${t(unit)}${NBSP}${KZT}`;

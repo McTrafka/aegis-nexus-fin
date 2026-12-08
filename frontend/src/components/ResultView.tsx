@@ -83,15 +83,15 @@ export function ResultView({
 
       {showFinancial && (
         <div className="tabs" role="tablist" aria-label={t('fin.tabsAria')}>
-          <button type="button" role="tab" id="result-tab-result" aria-selected={tab === 'result'} className={`tab ${tab === 'result' ? 'tab--active' : ''}`} onClick={() => setTab('result')}>{t('fin.tabResult')}</button>
-          <button type="button" role="tab" id="result-tab-finance" aria-selected={tab === 'finance'} className={`tab ${tab === 'finance' ? 'tab--active' : ''}`} onClick={() => setTab('finance')}>{t('fin.tabFinance')}</button>
+          <button type="button" role="tab" id="result-tab-result" aria-controls="result-panel-result" aria-selected={tab === 'result'} className={`tab ${tab === 'result' ? 'tab--active' : ''}`} onClick={() => setTab('result')}>{t('fin.tabResult')}</button>
+          <button type="button" role="tab" id="result-tab-finance" aria-controls="result-panel-finance" aria-selected={tab === 'finance'} className={`tab ${tab === 'finance' ? 'tab--active' : ''}`} onClick={() => setTab('finance')}>{t('fin.tabFinance')}</button>
         </div>
       )}
 
       {showFinancial && tab === 'finance' ? (
-        <div role="tabpanel" aria-labelledby="result-tab-finance"><FinancialPanel financial={financial} serviceNames={serviceNames} /></div>
+        <div role="tabpanel" id="result-panel-finance" aria-labelledby="result-tab-finance"><FinancialPanel financial={financial} serviceNames={serviceNames} /></div>
       ) : (
-      <>
+      <div {...(showFinancial ? { role: 'tabpanel', id: 'result-panel-result', 'aria-labelledby': 'result-tab-result' } : {})}>
       {deterministic && (
         <div data-testid="deterministic-semantics"><Notice tone="info"><strong>{deterministicTitle()}.</strong> {deterministicNote()}</Notice></div>
       )}
@@ -170,7 +170,7 @@ export function ResultView({
           />
         </Card>
       </div>
-      </>
+      </div>
       )}
     </>
   );

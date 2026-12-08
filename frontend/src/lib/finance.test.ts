@@ -128,3 +128,10 @@ describe('extractFinancial', () => {
     expect(extractFinancial({ financial: f })).toBe(f);
   });
 });
+
+describe('formatKztCompact rounding carry', () => {
+  it('carries into the next unit instead of "1000 млн"', () => {
+    expect(formatKztCompact('999960000')).toBe(`1${NB}млрд${NB}₸`);
+    expect(formatKztCompact('999949999')).toBe(`999,9${NB}млн${NB}₸`);
+  });
+});

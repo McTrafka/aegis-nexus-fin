@@ -125,7 +125,6 @@ import type {
   ExperimentalTrainingRunRead,
 } from './types';
 
-/** Копирует только перечисленные поля схемы и отбрасывает undefined. */
 /** Тело сравнения: базовые поля и необязательные risk_id / annual_frequency (0.23.0, взаимоисключающие). */
 function pickComparison(body: ComparisonCreate): ComparisonCreate {
   const out: ComparisonCreate = { baseline_run_id: body.baseline_run_id, treated_run_id: body.treated_run_id };
@@ -134,6 +133,7 @@ function pickComparison(body: ComparisonCreate): ComparisonCreate {
   return out;
 }
 
+/** Копирует только перечисленные поля схемы и отбрасывает undefined. */
 export function pickFields<T extends object>(src: T, keys: readonly (keyof T)[]): T {
   const out = {} as T;
   for (const k of keys) {

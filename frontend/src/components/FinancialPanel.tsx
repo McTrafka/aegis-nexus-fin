@@ -46,7 +46,7 @@ const columns = (names: ReadonlyMap<string, string> | undefined, mc: boolean): C
   const noParams = (s: FinancialServiceResult) => s.status === 'no_parameters';
   const money = (v: string | null | undefined, s: FinancialServiceResult) => (noParams(s) ? '—' : formatKzt(v, { kopecks: true }));
   const cols: Column<FinancialServiceResult>[] = [
-    { key: 'service', header: t('fin.colService'), render: (s) => <span title={s.service_id}>{serviceLabel({ id: s.service_id }, names)}</span> },
+    { key: 'service', header: t('fin.colService'), render: (s) => serviceLabel({ id: s.service_id }, names) },
   ];
   if (!mc) {
     cols.push(
@@ -133,7 +133,7 @@ export function FinancialPanel({
         <Card title={t('fin.notesTitle')}>
           <ul className="plain-list" data-testid="fin-notes">
             {notes.map((n) => (
-              <li key={n} title={n}>{noteText(n)}</li>
+              <li key={n}>{noteText(n)}</li>
             ))}
           </ul>
         </Card>
