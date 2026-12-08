@@ -42,6 +42,20 @@ function Flags({ s, mc }: { s: FinancialServiceResult; mc: boolean }) {
   );
 }
 
+/** Составляющие в одной ячейке: подпись и сумма друг под другом; сумма не переносится внутри. */
+function Stacked({ rows }: { rows: Array<[string, string]> }) {
+  return (
+    <dl className="stacked">
+      {rows.map(([k, v]) => (
+        <div key={k} className="stacked__row">
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 const columns = (names: ReadonlyMap<string, string> | undefined, mc: boolean): Column<FinancialServiceResult>[] => {
   const noParams = (s: FinancialServiceResult) => s.status === 'no_parameters';
   const money = (v: string | null | undefined, s: FinancialServiceResult) => (noParams(s) ? '—' : formatKzt(v, { kopecks: true }));
@@ -62,17 +76,37 @@ const columns = (names: ReadonlyMap<string, string> | undefined, mc: boolean): C
           </>
         ),
       },
-      { key: 'rev', header: t('fin.colRevenue'), align: 'right', render: (s) => money(s.revenue_loss_kzt, s) },
-      { key: 'pen', header: t('fin.colPenalty'), align: 'right', render: (s) => money(s.rto_breach_penalty_kzt, s) },
-      { key: 'fix', header: t('fin.colFixed'), align: 'right', render: (s) => money(s.incident_fixed_cost_kzt, s) },
+      {
+        key: 'parts',
+        header: t('fin.colBreakdown'),
+        render: (s) => (
+          <Stacked
+            rows={[
+              [t('fin.colRevenue'), money(s.revenue_loss_kzt, s)],
+              [t('fin.colPenalty'), money(s.rto_breach_penalty_kzt, s)],
+              [t('fin.colFixed'), money(s.incident_fixed_cost_kzt, s)],
+            ]}
+          />
+        ),
+      },
     );
   } else {
     cols.push(
       { key: 'aff', header: t('fin.colAffectedShare'), align: 'right', render: (s) => formatShare(s.monte_carlo?.affected_share) },
       { key: 'rtob', header: t('fin.colRtoBreachShare'), align: 'right', render: (s) => formatShare(s.monte_carlo?.rto_breach_share) },
-      { key: 'p50', header: 'P50', align: 'right', render: (s) => money(s.monte_carlo?.p50_kzt, s) },
-      { key: 'p90', header: 'P90', align: 'right', render: (s) => money(s.monte_carlo?.p90_kzt, s) },
-      { key: 'p95', header: 'P95', align: 'right', render: (s) => money(s.monte_carlo?.p95_kzt, s) },
+      {
+        key: 'quantiles',
+        header: t('fin.colQuantiles'),
+        render: (s) => (
+          <Stacked
+            rows={[
+              ['P50', money(s.monte_carlo?.p50_kzt, s)],
+              ['P90', money(s.monte_carlo?.p90_kzt, s)],
+              ['P95', money(s.monte_carlo?.p95_kzt, s)],
+            ]}
+          />
+        ),
+      },
     );
   }
   cols.push(
