@@ -17,10 +17,10 @@ def test_frozen_v1_paths_remain_available_in_extended_runtime() -> None:
 
 
 def test_runtime_snapshot_matches_application() -> None:
-    snapshot = Path(aegis_nexus.__file__).with_name("openapi-v1.13.json")
+    snapshot = Path(aegis_nexus.__file__).with_name("openapi-v1.14.json")
     expected = json.loads(snapshot.read_text(encoding="utf-8"))
     assert expected == app.openapi()
-    assert expected["info"]["version"] == "0.22.0-working"
+    assert expected["info"]["version"] == "0.23.0-working"
     assert "/api/v1/risks" in expected["paths"]
     assert "/api/v1/risk-dashboard" in expected["paths"]
 
@@ -270,15 +270,15 @@ def test_llm_draft_contract_labels_ai_output_and_is_async() -> None:
 
 
 def test_contract_version_and_copies_are_in_sync() -> None:
-    """The runtime reports 0.16.2 (database hardening), the published contract is 0.22.0-working."""
+    """The runtime reports 0.16.2 (database hardening), the published contract is 0.23.0-working."""
     from aegis_nexus.settings import Settings, get_settings
 
     assert get_settings().app_version == "0.16.2-working"
-    assert Settings.api_contract_version == "0.22.0-working"
+    assert Settings.api_contract_version == "0.23.0-working"
     current = app.openapi()
-    assert current["info"]["version"] == "0.22.0-working"
-    snapshot = Path(aegis_nexus.__file__).with_name("openapi-v1.13.json")
-    frontend = Path(aegis_nexus.__file__).resolve().parents[3] / "frontend" / "contract" / "openapi-0.22.0-working.json"
+    assert current["info"]["version"] == "0.23.0-working"
+    snapshot = Path(aegis_nexus.__file__).with_name("openapi-v1.14.json")
+    frontend = Path(aegis_nexus.__file__).resolve().parents[3] / "frontend" / "contract" / "openapi-0.23.0-working.json"
     assert json.loads(snapshot.read_text(encoding="utf-8")) == current
     if frontend.exists():  # not present inside the server test image
         assert json.loads(frontend.read_text(encoding="utf-8")) == current
@@ -466,7 +466,7 @@ def test_0_22_0_contract_adds_only_read_routes_over_v1_12() -> None:
     """0.22.0 adds four GET routes (business services, protective controls, control-set effects, scenario
     version); every 0.21.0 operation and schema is unchanged and no write operation is added."""
     previous = json.loads(Path(aegis_nexus.__file__).with_name("openapi-v1.12.json").read_text(encoding="utf-8"))
-    current = app.openapi()
+    current = json.loads(Path(aegis_nexus.__file__).with_name("openapi-v1.13.json").read_text(encoding="utf-8"))  # 0.22.0 snapshot
     for path, operations in previous["paths"].items():
         for method, operation in operations.items():
             assert current["paths"][path][method] == operation, (method, path)
@@ -482,3 +482,76 @@ def test_0_22_0_contract_adds_only_read_routes_over_v1_12() -> None:
     for name, schema in previous["components"]["schemas"].items():
         assert schemas[name] == schema, name
     assert set(schemas) - set(previous["components"]["schemas"]) == READABLE_UI_SCHEMAS
+
+
+FIN_PATHS = {
+    "/api/v1/models/{model_id}/business-services/financials": {"get"},
+    "/api/v1/models/{model_id}/business-services/{service_id}/financials": {"put"},
+    "/api/v1/control-sets/{control_set_id}/financials": {"get", "put"},
+}
+FIN_SCHEMAS = {
+    "BusinessServiceFinancialsRead", "BusinessServiceFinancialsPage", "BusinessServiceFinancialsWrite",
+    "ControlSetFinancialsRead", "ControlSetFinancialsWrite", "RiskFinancial",
+    "SimulationFinancial", "FinancialParamsSnapshot", "FinancialServiceParams", "FinancialControlSetParams",
+    "FinancialServiceResult", "FinancialServiceMonteCarlo", "FinancialTotal",
+    "ComparisonDocument", "ComparisonFinancial", "ComparisonImpactScore", "ComparisonServiceDelta",
+    "ComparisonComponentDelta",
+}
+# existing schemas that gain only optional (never required) properties in 0.23.0
+FIN_EXTENDED = {
+    "AssessmentCreate": {"annual_frequency", "residual_annual_frequency"},
+    "AssessmentRead": {"annual_frequency", "residual_annual_frequency"},
+    "RiskRead": {"financial"},
+    "SimulationResultDocument": {"financial"},
+    "ComparisonCreate": {"annual_frequency", "risk_id"},
+}
+
+
+def test_0_23_0_contract_is_additive_over_0_22_0() -> None:
+    """0.23.0 (FIN-1.0 phase A) adds the financial parameter routes and schemas; existing operations keep their
+    shape (only the comparison reply is now described by a schema) and existing schemas only gain optional fields."""
+    previous = json.loads(Path(aegis_nexus.__file__).with_name("openapi-v1.13.json").read_text(encoding="utf-8"))
+    current = app.openapi()
+    assert current["info"]["version"] == "0.23.0-working"
+    for path, operations in previous["paths"].items():
+        for method, operation in operations.items():
+            if (method, path) == ("post", "/api/v1/simulation-comparisons"):
+                assert current["paths"][path][method]["requestBody"] == operation["requestBody"]
+                reply = current["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+                assert reply == {"$ref": "#/components/schemas/ComparisonDocument"}
+                continue
+            assert current["paths"][path][method] == operation, (method, path)
+    changed = {
+        path: set(ops) - set(previous["paths"].get(path, {})) for path, ops in current["paths"].items()
+        if path not in previous["paths"] or set(ops) != set(previous["paths"][path])
+    }
+    assert changed == FIN_PATHS
+    schemas = current["components"]["schemas"]
+    assert set(schemas) - set(previous["components"]["schemas"]) == FIN_SCHEMAS
+    for name, old in previous["components"]["schemas"].items():
+        if name not in FIN_EXTENDED:
+            assert schemas[name] == old, name
+            continue
+        new = schemas[name]
+        assert set(new["properties"]) - set(old["properties"]) == FIN_EXTENDED[name], name
+        assert {k: v for k, v in new["properties"].items() if k in old["properties"]} == old["properties"], name
+        assert set(new.get("required", [])) == set(old.get("required", [])), name  # nothing becomes required
+
+
+def test_0_23_0_financial_amounts_are_decimal_strings_and_nullable() -> None:
+    schemas = app.openapi()["components"]["schemas"]
+    write = schemas["BusinessServiceFinancialsWrite"]
+    assert write["additionalProperties"] is False
+    for field in ("revenue_loss_per_hour_kzt", "data_loss_cost_per_hour_kzt", "incident_fixed_cost_kzt", "rto_breach_penalty_kzt"):
+        variants = write["properties"][field]["anyOf"]
+        assert {"type": "null"} in variants
+        assert [v["pattern"] for v in variants if v.get("type") == "string"] == [r"^[0-9]{1,15}(\.[0-9]{1,2})?$"]
+    assert write["properties"]["is_synthetic"]["default"] is False
+    assert schemas["ControlSetFinancialsWrite"]["additionalProperties"] is False
+    read = schemas["BusinessServiceFinancialsRead"]
+    assert read["properties"]["currency"]["const"] == "KZT" or read["properties"]["currency"]["enum"] == ["KZT"]
+    assert {"service_id", "external_key", "name", "rto_target_minutes", "row_version", "updated_by", "updated_at"} <= set(read["required"])
+    assert schemas["SimulationResultDocument"]["properties"]["financial"]["anyOf"][0] == {"$ref": "#/components/schemas/SimulationFinancial"}
+    assert schemas["RiskFinancial"]["properties"]["annual_frequency_source"]["anyOf"][0]["enum"] == ["assessment", "likelihood_scale"]
+    assert r"^[0-9]{1,4}(\.[0-9]{1,4})?$" in json.dumps(schemas["AssessmentCreate"]["properties"]["annual_frequency"]).replace("\\\\", "\\")
+    assert "financial" not in schemas["SimulationResultDocument"].get("required", [])

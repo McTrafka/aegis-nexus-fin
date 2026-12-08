@@ -11,7 +11,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc -b --noEmit",
-    "gen:api": "node scripts/generate-api-types.mjs contract/openapi-0.22.0-working.json src/api/schema.d.ts",
+    "gen:api": "node scripts/generate-api-types.mjs contract/openapi-0.23.0-working.json src/api/schema.d.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "check:dist": "node scripts/check-dist-no-mocks.mjs",

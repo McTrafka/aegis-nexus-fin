@@ -19,6 +19,7 @@ from aegis_nexus.database import get_engine
 from aegis_nexus.export_service import content_sha256, json_export, result_csv_export
 from aegis_nexus.permissions import Permission
 from aegis_nexus.problem import ProblemException
+from aegis_nexus.financials import SimulationFinancial
 from aegis_nexus.result_semantics import execution_semantics
 from aegis_nexus.settings import get_settings
 from aegis_nexus.simulation_engine import (
@@ -339,6 +340,13 @@ class SimulationResultDocument(OpenModel):
         default=None, description="Since 0.18.0-working; derived from parameter_set.mode when the result is read"
     )
     monte_carlo: MonteCarloSummary | None = Field(default=None, description="null for a deterministic run")
+    financial: SimulationFinancial | None = Field(
+        default=None,
+        description=(
+            "Since 0.23.0-working: financial estimate of the run in tenge (FIN-1.0, docs/fin/FIN-1.0.md); "
+            "null for results stored before FIN-1.0"
+        ),
+    )
 
 
 class PublicationDecision(StrictModel):
@@ -1398,6 +1406,9 @@ def _result_document(connection, run_id: UUID, organization_id: UUID) -> dict[st
     document["result_checksum"] = result["result_checksum"]
     # 0.18.0: derived from the mode when read (like "publication"); the stored document is unchanged.
     document["execution_semantics"] = execution_semantics((document.get("parameter_set") or {}).get("mode"))
+    # 0.23.0: results stored before FIN-1.0 have no block; "financial": null is a derived field of the reply,
+    # the stored document and result_checksum are unchanged.
+    document.setdefault("financial", None)
     return document
 
 

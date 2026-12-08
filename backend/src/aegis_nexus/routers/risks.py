@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -13,6 +14,13 @@ from aegis_nexus.audit import append_audit
 from aegis_nexus.auth import AuthenticatedUser, validate_csrf
 from aegis_nexus.authorization import require_permission
 from aegis_nexus.database import get_engine
+from aegis_nexus.financials import (
+    FrequencyInput,
+    FrequencyText,
+    RiskFinancial,
+    check_frequency_range,
+    format_frequency,
+)
 from aegis_nexus.permissions import Permission
 from aegis_nexus.problem import ProblemException
 from aegis_nexus.risk_engine import (
@@ -112,6 +120,10 @@ class RiskRead(StrictModel):
     source_run_id: UUID | None
     version_no: int
     asset_ids: list[UUID]
+    financial: RiskFinancial | None = Field(
+        default=None,
+        description="Since 0.23.0-working: ALE of the risk (FIN-1.0); null until the calculation is available",
+    )
     latest_inherent_score: int | None
     latest_inherent_band: str | None
     latest_residual_score: int | None
@@ -137,6 +149,18 @@ class AssessmentCreate(StrictModel):
     residual_likelihood: int | None = Field(default=None, ge=1, le=5)
     residual_impact: int | None = Field(default=None, ge=1, le=5)
     rationale: str | None = Field(default=None, max_length=5000)
+    annual_frequency: FrequencyInput | None = Field(
+        default=None, description="Since 0.23.0-working: events per year before measures, 0..1000, up to 4 fraction digits"
+    )
+    residual_annual_frequency: FrequencyInput | None = Field(
+        default=None,
+        description="Since 0.23.0-working: events per year after measures; requires residual_likelihood",
+    )
+
+    @field_validator("annual_frequency", "residual_annual_frequency")
+    @classmethod
+    def frequency_in_range(cls, value: str | None) -> str | None:
+        return check_frequency_range(value)
 
     @model_validator(mode="after")
     def validate_scores(self) -> "AssessmentCreate":
@@ -146,6 +170,8 @@ class AssessmentCreate(StrictModel):
             residual_likelihood=self.residual_likelihood,
             residual_impact=self.residual_impact,
         )
+        if self.residual_annual_frequency is not None and self.residual_likelihood is None:
+            raise ValueError("residual_annual_frequency requires residual_likelihood")
         return self
 
 
@@ -162,6 +188,8 @@ class AssessmentRead(StrictModel):
     residual_score: int | None
     residual_band: str | None
     rationale: str | None
+    annual_frequency: FrequencyText | None = Field(default=None, description="Since 0.23.0-working")
+    residual_annual_frequency: FrequencyText | None = Field(default=None, description="Since 0.23.0-working")
     checksum: str
     assessed_by: UUID
     assessed_at: datetime
@@ -501,6 +529,13 @@ def update_risk(
     return RiskRead(**after)
 
 
+def _assessment_read(row) -> AssessmentRead:
+    values = dict(row)
+    for field in ("annual_frequency", "residual_annual_frequency"):
+        values[field] = format_frequency(values[field])
+    return AssessmentRead(**values)
+
+
 @router.get("/risks/{risk_id}/assessments", response_model=AssessmentPage)
 def list_assessments(risk_id: UUID, user: RiskReader) -> AssessmentPage:
     with get_engine().connect() as connection:
@@ -511,6 +546,7 @@ def list_assessments(risk_id: UUID, user: RiskReader) -> AssessmentPage:
                 SELECT id, risk_id, method_version, likelihood, impact,
                        inherent_score, inherent_band, residual_likelihood,
                        residual_impact, residual_score, residual_band, rationale,
+                       annual_frequency, residual_annual_frequency,
                        checksum, assessed_by, assessed_at
                 FROM risk_assessment
                 WHERE risk_id = :risk_id AND organization_id = :organization_id
@@ -519,7 +555,7 @@ def list_assessments(risk_id: UUID, user: RiskReader) -> AssessmentPage:
             ),
             {"risk_id": risk_id, "organization_id": user.organization_id},
         ).mappings().all()
-    return AssessmentPage(items=[AssessmentRead(**row) for row in rows], total=len(rows))
+    return AssessmentPage(items=[_assessment_read(row) for row in rows], total=len(rows))
 
 
 @router.post("/risks/{risk_id}/assessments", response_model=AssessmentRead, status_code=201)
@@ -535,12 +571,21 @@ def assess_risk(risk_id: UUID, payload: AssessmentCreate, request: Request, user
     document = {
         "risk_id": str(risk_id),
         "method_version": RISK_METHOD_VERSION,
-        **payload.model_dump(),
+        **payload.model_dump(exclude={"annual_frequency", "residual_annual_frequency"}),
         "inherent_score": inherent_score,
         "inherent_band": risk_band(inherent_score),
         "residual_score": residual[2] if residual else None,
         "residual_band": risk_band(residual[2]) if residual else None,
     }
+    # 0.23.0: the frequencies enter the checksummed document only when set, so the checksum of an
+    # assessment without frequencies is the one it had before.
+    frequencies = {
+        "annual_frequency": payload.annual_frequency,
+        "residual_annual_frequency": payload.residual_annual_frequency,
+    }
+    for name, value in frequencies.items():
+        if value is not None:
+            document[name] = format_frequency(Decimal(value))
     checksum = canonical_hash(document)
     assessment_id = uuid4()
     with get_engine().begin() as connection:
@@ -552,17 +597,25 @@ def assess_risk(risk_id: UUID, payload: AssessmentCreate, request: Request, user
                     id, organization_id, risk_id, method_version,
                     likelihood, impact, inherent_score, inherent_band,
                     residual_likelihood, residual_impact, residual_score,
-                    residual_band, rationale, checksum, assessed_by
+                    residual_band, rationale, annual_frequency,
+                    residual_annual_frequency, checksum, assessed_by
                 ) VALUES (
                     :id, :organization_id, :risk_id, :method_version,
                     :likelihood, :impact, :inherent_score, :inherent_band,
                     :residual_likelihood, :residual_impact, :residual_score,
-                    :residual_band, :rationale, :checksum, :assessed_by
+                    :residual_band, :rationale, :annual_frequency,
+                    :residual_annual_frequency, :checksum, :assessed_by
                 )
                 """
             ),
             {"id": assessment_id, "organization_id": user.organization_id,
-             "assessed_by": user.id, "checksum": checksum, **document},
+             "assessed_by": user.id, "checksum": checksum,
+             "annual_frequency": Decimal(frequencies["annual_frequency"]) if frequencies["annual_frequency"] is not None else None,
+             "residual_annual_frequency": (
+                 Decimal(frequencies["residual_annual_frequency"])
+                 if frequencies["residual_annual_frequency"] is not None else None
+             ),
+             **{k: v for k, v in document.items() if k not in frequencies}},
         )
         if before["status"] == "identified":
             connection.execute(
@@ -575,6 +628,7 @@ def assess_risk(risk_id: UUID, payload: AssessmentCreate, request: Request, user
                 SELECT id, risk_id, method_version, likelihood, impact,
                        inherent_score, inherent_band, residual_likelihood,
                        residual_impact, residual_score, residual_band, rationale,
+                       annual_frequency, residual_annual_frequency,
                        checksum, assessed_by, assessed_at
                 FROM risk_assessment WHERE id = :id
                 """
@@ -592,7 +646,7 @@ def assess_risk(risk_id: UUID, payload: AssessmentCreate, request: Request, user
             after_hash=checksum,
             details={"risk_id": str(risk_id), "inherent_band": document["inherent_band"], "residual_band": document["residual_band"]},
         )
-    return AssessmentRead(**row)
+    return _assessment_read(row)
 
 
 @router.get("/risks/{risk_id}/actions", response_model=ActionPage)

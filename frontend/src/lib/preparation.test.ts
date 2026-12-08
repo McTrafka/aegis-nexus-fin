@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrepResult } from '../api/types';
-import spec from '../../contract/openapi-0.22.0-working.json';
+import spec from '../../contract/openapi-0.23.0-working.json';
 import { accountingHolds, isActivePrep, PREP_FAILURE_LABEL, PREP_STATUS_LABEL, prepareGate, splitSummary } from './preparation';
 
 const MAP = '12121212-1212-4212-8212-121212121212';

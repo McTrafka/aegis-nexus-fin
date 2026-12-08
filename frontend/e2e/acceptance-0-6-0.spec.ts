@@ -3,7 +3,7 @@ import { mockApi } from './mockApi';
 
 // Приёмка frontend 0.6.0: фактические production-значения backend не дают ложных предупреждений.
 // /health/ready → { status: ready, database: available }; /api-contract → 1.0 · frozen;
-// frontend собран по OpenAPI 0.22.0-working. Скриншоты — в test-results/ux-screens/ (артефакт CI).
+// frontend собран по OpenAPI 0.23.0-working. Скриншоты — в test-results/ux-screens/ (артефакт CI).
 
 const DIR = 'test-results/ux-screens';
 
@@ -26,7 +26,7 @@ test('приёмка 0.6.0: Настройки без ложного «Обно�
   await expect(pg.getByText('Сервер: доступен')).toBeVisible();
   const system = pg.locator('section.card').filter({ has: pg.getByRole('heading', { name: 'Система' }) });
   await expect(system.getByText('1.0 · заморожено')).toBeVisible();
-  await expect(system.getByText('0.22.0-working')).toBeVisible();
+  await expect(system.getByText('0.23.0-working')).toBeVisible();
   await expect(system.getByText('доступно')).toBeVisible();
   await expect(pg.getByText(/Обновите frontend/)).toHaveCount(0);
   await expect(system.locator('.notice')).toHaveCount(0);

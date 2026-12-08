@@ -1,5 +1,5 @@
 // Подмена API для Playwright (в production-сборку не попадает).
-// Каждый запрос UI проверяется против OpenAPI 0.22.0-working, каждая фикстура — против схемы ответа.
+// Каждый запрос UI проверяется против OpenAPI 0.23.0-working, каждая фикстура — против схемы ответа.
 
 import type { Page, Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { validateRequest, validateValue, type OpenApiDoc } from '../src/api/open
 
 // Playwright загружает e2e как ESM: импорт JSON без import attributes в Node 22 запрещён,
 // поэтому контракт читается из файла.
-const spec = JSON.parse(readFileSync(new URL('../contract/openapi-0.22.0-working.json', import.meta.url), 'utf8')) as OpenApiDoc;
+const spec = JSON.parse(readFileSync(new URL('../contract/openapi-0.23.0-working.json', import.meta.url), 'utf8')) as OpenApiDoc;
 const T0 = '2026-11-04T08:00:00Z';
 const ORG = '00000000-0000-4000-8000-000000000000';
 const U = '00000000-0000-4000-8000-0000000000aa';
