@@ -1,7 +1,6 @@
 {
   "_note": "СИНТЕТИЧЕСКИЕ допущения для демонстрации FIN-1.0. Суммы выдуманы, не относятся к реальной организации и не являются оценкой реальных потерь. Валюта: тенге (KZT).",
   "model_name": "Демо-контур: региональный сервис-провайдер (синтетический)",
-  "control_set_name": "Демо: базовый набор мер защиты",
   "services": [
     {
       "name": "Онлайн-платежи клиентов",
@@ -44,9 +43,27 @@
       "is_synthetic": true
     }
   ],
-  "control_set": {
-    "implementation_cost_kzt": "45000000",
-    "annual_maintenance_kzt": "9000000",
-    "is_synthetic": true
-  }
+  "control_sets": [
+    {
+      "name": "Демо: базовый набор мер защиты",
+      "implementation_cost_kzt": "45000000",
+      "annual_maintenance_kzt": "9000000",
+      "is_synthetic": true
+    }
+  ],
+  "demo_runs": {
+    "_note": "Главный демо-сценарий: scenario_name = null — сценарий запуска первого риска из risk_codes. Наборы параметров: null — последний опубликованный нужного режима.",
+    "scenario_name": null,
+    "deterministic_parameter_set_name": null,
+    "monte_carlo_parameter_set_name": null,
+    "control_set_name": "Демо: базовый набор мер защиты",
+    "master_seed": 20261211,
+    "monte_carlo_iterations": 1000
+  },
+  "risk_codes": [
+    "DEMO-R01",
+    "DEMO-R02",
+    "DEMO-R03",
+    "DEMO-R04"
+  ]
 }

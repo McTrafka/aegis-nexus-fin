@@ -1,6 +1,8 @@
-"""scripts/fin_demo_parameters.py: идемпотентная загрузка демо-параметров FIN-1.0.
+"""scripts/fin_demo_parameters.py: идемпотентная подготовка демо-стенда FIN-1.0.
 
 HTTP: фейковый сервер на http.server в потоке (только синтетические данные, без БД и без сети).
+Фейк повторяет то, на что опирается скрипт: cookie + CSRF, row_version/409, Idempotency-Key запусков
+(тот же ключ — тот же запуск, тот же ключ с другим телом — 409), If-Match при PATCH риска.
 """
 
 from __future__ import annotations
@@ -8,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import re
 import threading
@@ -22,7 +25,8 @@ AMOUNT = re.compile(r"^[0-9]{1,15}(\.[0-9]{1,2})?$")
 pytestmark = pytest.mark.skipif(not SCRIPT.is_file() or not DATA.is_file(),
                                 reason="repository checkout only (scripts/ and examples/ are not in the API image)")
 
-MODEL_ID = "m-new"
+MODEL_ID = "m-pub"
+OLD_RUN = "run-old-1"
 
 
 def load():
@@ -34,6 +38,7 @@ def load():
 
 demo = load()
 DATA_JSON = json.loads(DATA.read_text(encoding="utf-8"))
+SET_NAME = DATA_JSON["control_sets"][0]["name"]
 
 
 def fmt(value):
@@ -41,11 +46,23 @@ def fmt(value):
 
 
 class State:
-    def __init__(self, service_names=None):
+    def __init__(self, service_names=None, risk_codes=None):
         names = service_names if service_names is not None else [s["name"] for s in DATA_JSON["services"]]
         self.services = {f"s{i}": {"name": n, "row": None} for i, n in enumerate(names)}
         self.control_row = None
-        self.puts: list[tuple[str, dict]] = []
+        self.writes: list[tuple[str, str, dict]] = []
+        self.runs: dict[str, dict] = {
+            OLD_RUN: {"id": OLD_RUN, "model_id": MODEL_ID, "scenario_version_id": "sv1", "parameter_set_version_id": "ps-det",
+                      "control_set_id": None, "master_seed": 7, "mode": "deterministic", "iteration_count": None,
+                      "status": "completed", "financial": None},
+        }
+        self.keys: dict[str, tuple[str, dict]] = {}
+        codes = risk_codes if risk_codes is not None else DATA_JSON["risk_codes"]
+        self.risks = {f"r{i}": {"id": f"r{i}", "code": c, "model_id": MODEL_ID, "source_run_id": OLD_RUN,
+                                "latest_inherent_score": 12, "version_no": 1} for i, c in enumerate(codes)}
+
+    def financial_snapshot(self):
+        return {"total": {"loss_kzt": "9250000.00"}} if any(s["row"] for s in self.services.values()) else None
 
 
 def make_server(state: State):
@@ -66,6 +83,12 @@ def make_server(state: State):
         def read(self):
             return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
 
+        def authorised(self):
+            return self.headers.get("X-CSRF-Token") == "tok" and "aegis_session=abc" in self.headers.get("Cookie", "")
+
+        def page(self, items):
+            self.send(200, {"items": items, "total": len(items), "limit": 200, "offset": 0})
+
         def service_read(self, sid):
             s = state.services[sid]
             row = s["row"] or {}
@@ -83,42 +106,103 @@ def make_server(state: State):
                 out[f] = fmt(row.get(f))
             return out
 
+        def risk_read(self, rid):
+            risk = state.risks[rid]
+            run = state.runs.get(risk["source_run_id"])
+            loss = ((run or {}).get("financial") or {}).get("total", {}).get("loss_kzt")
+            return {**risk, "financial": {"ale_kzt": loss, "notes": [] if loss else ["source_run_without_financial"]}}
+
         def do_POST(self):
             body = self.read()
-            if self.path == "/api/v1/auth/login" and body.get("password") == "pw":
-                self.send(204, headers=[("Set-Cookie", "aegis_session=abc; Path=/"),
-                                        ("Set-Cookie", "aegis_csrf=tok; Path=/")])
-            else:
-                self.send(401, {})
+            if self.path == "/api/v1/auth/login":
+                if body.get("password") == "pw" and body.get("username") == "demo-admin":
+                    return self.send(204, headers=[("Set-Cookie", "aegis_session=abc; Path=/"),
+                                                   ("Set-Cookie", "aegis_csrf=tok; Path=/")])
+                return self.send(401, {})
+            if not self.authorised():
+                return self.send(403, {})
+            state.writes.append(("POST", self.path, body))
+            if self.path == "/api/v1/simulation-runs":
+                key = self.headers.get("Idempotency-Key", "")
+                if not 8 <= len(key) <= 128:
+                    return self.send(422, {"code": "idempotency.key_required"})
+                if key in state.keys:
+                    run_id, previous = state.keys[key]
+                    if previous != body:
+                        return self.send(409, {"code": "idempotency.conflict"})
+                else:
+                    run_id = f"run-{len(state.runs)}"
+                    mode = "monte_carlo" if body.get("iterations") else "deterministic"
+                    state.runs[run_id] = {"id": run_id, "model_id": MODEL_ID, **body, "mode": mode,
+                                          "iteration_count": body.get("iterations"), "status": "completed",
+                                          "financial": state.financial_snapshot()}
+                    state.keys[key] = (run_id, body)
+                return self.send(202, {"run_id": run_id, "status": "queued", "status_url": "", "result_url": "",
+                                       "correlation_id": "c"})
+            if self.path == "/api/v1/simulation-comparisons":
+                return self.send(200, {"financial": {"ale_reduction_kzt": "33750000.00", "rosi_percent": "125.00",
+                                                     "payback_years": "0.39", "pays_back": True}})
+            return self.send(404, {})
 
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/api/v1/models":
-                items = [
-                    {"id": "m-old", "name": DATA_JSON["model_name"], "version_no": 1, "status": "published"},
-                    {"id": MODEL_ID, "name": DATA_JSON["model_name"], "version_no": 2, "status": "draft"},
-                    {"id": "m-arch", "name": DATA_JSON["model_name"], "version_no": 3, "status": "archived"},
-                ]
-                self.send(200, {"items": items, "total": 3, "limit": 200, "offset": 0})
+                self.page([
+                    {"id": MODEL_ID, "name": DATA_JSON["model_name"], "version_no": 1, "status": "published"},
+                    {"id": "m-draft", "name": DATA_JSON["model_name"], "version_no": 2, "status": "draft"},
+                ])
             elif path == f"/api/v1/models/{MODEL_ID}/business-services/financials":
                 items = [self.service_read(sid) for sid in state.services]
                 self.send(200, {"items": items, "total": len(items)})
             elif path == "/api/v1/control-sets":
-                items = [
-                    {"id": "c1", "model_id": "m-old", "name": DATA_JSON["control_set_name"], "version_no": 1, "status": "draft"},
-                    {"id": "c2", "model_id": MODEL_ID, "name": DATA_JSON["control_set_name"], "version_no": 1, "status": "draft"},
-                ]
-                self.send(200, {"items": items, "total": 2, "limit": 200, "offset": 0})
+                self.page([
+                    {"id": "c1", "model_id": "m-draft", "name": SET_NAME, "version_no": 1, "status": "draft"},
+                    {"id": "c2", "model_id": MODEL_ID, "name": SET_NAME, "version_no": 1, "status": "published"},
+                ])
             elif path == "/api/v1/control-sets/c2/financials":
                 self.send(200, self.control_read())
+            elif path == "/api/v1/parameter-sets":
+                self.page([
+                    {"id": "ps-det", "model_id": MODEL_ID, "name": "Демо: детерминированный", "version_no": 1,
+                     "mode": "deterministic", "status": "published"},
+                    {"id": "ps-mc", "model_id": MODEL_ID, "name": "Демо: Монте-Карло", "version_no": 1,
+                     "mode": "monte_carlo", "status": "published"},
+                    {"id": "ps-mc-draft", "model_id": MODEL_ID, "name": "Черновик", "version_no": 2,
+                     "mode": "monte_carlo", "status": "draft"},
+                ])
+            elif path == "/api/v1/risks":
+                self.page([self.risk_read(rid) for rid in state.risks])
+            elif m := re.fullmatch(r"/api/v1/risks/(r\d+)", path):
+                body = self.risk_read(m.group(1))
+                self.send(200, body, headers=[("ETag", f'"v{body["version_no"]}"')])
+            elif m := re.fullmatch(r"/api/v1/simulation-runs/([\w-]+)", path):
+                run = state.runs.get(m.group(1))
+                self.send(200, {k: v for k, v in run.items() if k != "financial"}) if run else self.send(404, {})
+            elif m := re.fullmatch(r"/api/v1/simulation-runs/([\w-]+)/result", path):
+                self.send(200, {"financial": state.runs[m.group(1)]["financial"]})
             else:
                 self.send(404, {})
 
-        def do_PUT(self):
-            if self.headers.get("X-CSRF-Token") != "tok" or "aegis_session=abc" not in self.headers.get("Cookie", ""):
+        def do_PATCH(self):
+            if not self.authorised():
                 return self.send(403, {})
             body = self.read()
-            state.puts.append((self.path, body))
+            state.writes.append(("PATCH", self.path, body))
+            m = re.fullmatch(r"/api/v1/risks/(r\d+)", self.path)
+            risk = state.risks[m.group(1)]
+            if self.headers.get("If-Match") != f'"v{risk["version_no"]}"':
+                return self.send(412, {})
+            if body["source_run_id"] not in state.runs:
+                return self.send(422, {"code": "risk.run_invalid"})
+            risk["source_run_id"] = body["source_run_id"]
+            risk["version_no"] += 1
+            self.send(200, self.risk_read(m.group(1)))
+
+        def do_PUT(self):
+            if not self.authorised():
+                return self.send(403, {})
+            body = self.read()
+            state.writes.append(("PUT", self.path, body))
             m = re.fullmatch(rf"/api/v1/models/{MODEL_ID}/business-services/(s\d+)/financials", self.path)
             if m:
                 holder, key = state.services[m.group(1)], "row"
@@ -144,6 +228,7 @@ def make_server(state: State):
 def stand(monkeypatch):
     state = State()
     server = make_server(state)
+    monkeypatch.setenv("AEGIS_USERNAME", "demo-admin")
     monkeypatch.setenv("AEGIS_PASSWORD", "pw")
     yield state, f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
@@ -151,72 +236,133 @@ def stand(monkeypatch):
 
 
 def run(url, *extra):
-    return demo.main(["--base-url", url, "--username", "admin", *extra])
+    return demo.main(["--base-url", url, "--poll-interval", "0", *extra])
+
+
+def puts(state):
+    return [w for w in state.writes if w[0] == "PUT"]
 
 
 def test_amounts_match_contract_pattern():
     values = [s[f] for s in DATA_JSON["services"] for f in demo.SERVICE_FIELDS] + \
-             [DATA_JSON["control_set"][f] for f in demo.CONTROL_SET_FIELDS]
+             [c[f] for c in DATA_JSON["control_sets"] for f in demo.CONTROL_SET_FIELDS]
     assert len(DATA_JSON["services"]) == 5
     assert sum(v is None for v in values) == 1  # только штраф внутреннего офиса
     assert all(AMOUNT.match(v) for v in values if v is not None)
-    assert all(s["is_synthetic"] for s in DATA_JSON["services"]) and DATA_JSON["control_set"]["is_synthetic"]
+    assert all(s["is_synthetic"] for s in DATA_JSON["services"]) and all(c["is_synthetic"] for c in DATA_JSON["control_sets"])
     assert "СИНТЕТИЧЕСК" in DATA_JSON["_note"]
+    assert DATA_JSON["demo_runs"]["monte_carlo_iterations"] == 1000
 
 
 def test_dry_run_writes_nothing(stand, capsys):
     state, url = stand
     assert run(url, "--dry-run") == 0
-    assert state.puts == []
+    assert state.writes == []
     out = capsys.readouterr().out
     assert "создано 6, обновлено 0, без изменений 0" in out
-    assert "выбрана наибольшая" in out and "m-new" not in out and "c2" not in out
+    assert "как у демо-рисков" in out and "будет запущен или переиспользован" in out
+    assert MODEL_ID not in out and "c2" not in out and "run-" not in out  # без идентификаторов
 
 
-def test_first_run_creates_second_is_unchanged(stand, capsys):
+def test_full_run_then_rerun_changes_nothing(stand, capsys):
     state, url = stand
     assert run(url) == 0
-    assert len(state.puts) == 6
-    assert all(b["expected_row_version"] is None and b["is_synthetic"] is True for _, b in state.puts)
-    assert "создано 6, обновлено 0, без изменений 0" in capsys.readouterr().out
-    state.puts.clear()
+    out = capsys.readouterr().out
+    assert len(puts(state)) == 6
+    assert all(b["expected_row_version"] is None and b["is_synthetic"] is True for _, _, b in puts(state))
+    launched = [b for m, p, b in state.writes if p == "/api/v1/simulation-runs"]
+    # baseline, treated, Монте-Карло + повтор запуска рисков (один и тот же вход у всех четырёх -> один запуск)
+    assert {(b["parameter_set_version_id"], b["control_set_id"], b.get("iterations")) for b in launched} == {
+        ("ps-det", None, None), ("ps-det", "c2", None), ("ps-mc", None, 1000)}
+    det = [b for b in launched if b["parameter_set_version_id"] == "ps-det" and b["master_seed"] == 20261211]
+    assert {b["scenario_version_id"] for b in launched} == {"sv1"} and len(det) == 2
+    assert all(r["source_run_id"] != OLD_RUN for r in state.risks.values())
+    assert "перепривязан, ALE 9 250 000 ₸" in out and "ROSI 125.00 %" in out and "окупаемость 0.39 лет" in out
+    assert "Итог по рискам: перепривязано 4, без изменений 0" in out
+
+    runs_before, links = len(state.runs), {r["id"]: r["source_run_id"] for r in state.risks.values()}
+    state.writes.clear()
     assert run(url) == 0
-    assert state.puts == []
-    assert "создано 0, обновлено 0, без изменений 6" in capsys.readouterr().out
-    assert run(url, "--dry-run") == 0 and state.puts == []
+    out = capsys.readouterr().out
+    assert puts(state) == [] and not [w for w in state.writes if w[0] == "PATCH"]
+    assert len(state.runs) == runs_before  # тот же ключ -> тот же запуск
+    assert {r["id"]: r["source_run_id"] for r in state.risks.values()} == links
+    assert "создано 0, обновлено 0, без изменений 6" in out and "перепривязано 0, без изменений 4" in out
 
 
-def test_changed_row_is_updated_with_current_version(stand, capsys):
+def test_changed_parameters_give_new_runs(stand, capsys):
     state, url = stand
     assert run(url) == 0
-    state.services["s0"]["row"]["revenue_loss_per_hour_kzt"] = "1"
-    state.puts.clear()
-    capsys.readouterr()
-    assert run(url) == 0
-    assert len(state.puts) == 1 and state.puts[0][1]["expected_row_version"] == 1
-    assert "создано 0, обновлено 1, без изменений 5" in capsys.readouterr().out
+    runs_before = len(state.runs)
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["services"][0]["revenue_loss_per_hour_kzt"] = "4100000"
+    other = Path(os.environ.get("PYTEST_TMP", "/tmp")) / "fin_demo_changed.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    try:
+        assert run(url, "--data", str(other)) == 0
+    finally:
+        other.unlink()
+    assert len(state.runs) > runs_before
+    assert "обновлено 1" in capsys.readouterr().out
+
+
+def test_only_parameters_launches_nothing(stand):
+    state, url = stand
+    assert run(url, "--only-parameters") == 0
+    assert len(puts(state)) == 6 and [w for w in state.writes if w[0] != "PUT"] == []
 
 
 def test_missing_service_fails_without_writes(monkeypatch, capsys):
     state = State(service_names=["Онлайн-платежи клиентов", "Чужой сервис"])
     server = make_server(state)
+    monkeypatch.setenv("AEGIS_USERNAME", "demo-admin")
     monkeypatch.setenv("AEGIS_PASSWORD", "pw")
     try:
         assert run(f"http://127.0.0.1:{server.server_address[1]}") == 1
     finally:
         server.shutdown()
         server.server_close()
-    assert state.puts == []
+    assert state.writes == []
     err = capsys.readouterr().err
     assert "Личный кабинет клиента" in err and "Доступные" in err and "Чужой сервис" in err
 
 
-def test_password_only_from_environment(stand, monkeypatch, capsys):
+def test_missing_risk_fails_before_any_write(monkeypatch, capsys):
+    state = State(risk_codes=["DEMO-R01"])
+    server = make_server(state)
+    monkeypatch.setenv("AEGIS_USERNAME", "demo-admin")
+    monkeypatch.setenv("AEGIS_PASSWORD", "pw")
+    try:
+        assert run(f"http://127.0.0.1:{server.server_address[1]}") == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert state.writes == [] and "DEMO-R02" in capsys.readouterr().err
+
+
+def test_credentials_only_from_environment_or_private_file(stand, monkeypatch, tmp_path, capsys):
     _, url = stand
     with pytest.raises(SystemExit):
         demo.main(["--base-url", url, "--password", "pw"])
     monkeypatch.delenv("AEGIS_PASSWORD")
     assert run(url) == 1
     assert "AEGIS_PASSWORD" in capsys.readouterr().err
+    secret = tmp_path / "creds"
+    secret.write_text("AEGIS_USERNAME=demo-admin\nAEGIS_PASSWORD='pw'\n", encoding="utf-8")
+    secret.chmod(0o644)
+    assert run(url, "--credentials-file", str(secret), "--only-parameters") == 1
+    assert "chmod 600" in capsys.readouterr().err
+    secret.chmod(0o600)
+    assert run(url, "--credentials-file", str(secret), "--only-parameters") == 0
     monkeypatch.setenv("AEGIS_PASSWORD", "wrong")
-    assert run(url) == 1
+    monkeypatch.delenv("AEGIS_USERNAME")
+    assert run(url, "--only-parameters") == 1  # admin/wrong
+
+
+def test_run_keys_depend_on_inputs_and_parameters():
+    body = {"scenario_version_id": "a", "parameter_set_version_id": "b", "master_seed": 1}
+    key = demo.run_key(body, "f1", "")
+    assert key.startswith(demo.KEY_PREFIX) and 8 <= len(key) <= 128
+    assert key == demo.run_key(dict(body), "f1", "")
+    assert key != demo.run_key(body, "f2", "") != demo.run_key(body, "f1", "x")
+    assert demo.fingerprint(DATA_JSON) == demo.fingerprint(json.loads(DATA.read_text(encoding="utf-8")))
