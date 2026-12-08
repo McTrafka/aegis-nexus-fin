@@ -14,6 +14,7 @@ from aegis_nexus.audit import append_audit
 from aegis_nexus.auth import AuthenticatedUser, validate_csrf
 from aegis_nexus.authorization import require_permission
 from aegis_nexus.database import get_engine
+from aegis_nexus import financial as fin_calc
 from aegis_nexus.financials import (
     FrequencyInput,
     FrequencyText,
@@ -99,6 +100,14 @@ class RiskUpdate(StrictModel):
     category: RiskCategory | None = None
     status: RiskStatus | None = None
     owner_user_id: UUID | None = None
+    source_run_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Since 0.23.0-working: link the risk to another simulation run of the organization "
+            "(422 risk.run_invalid otherwise; null removes the link). The ALE of the risk uses the "
+            "financial result of this run."
+        ),
+    )
 
     @model_validator(mode="after")
     def at_least_one_field(self) -> "RiskUpdate":
@@ -305,6 +314,57 @@ _RISK_SELECT = """
 """
 
 
+def _risk_financials(connection, risk_ids: list[UUID]) -> dict[UUID, dict]:
+    """FIN-1.0 §4: ALE of risks, one query for any number of risks (SLE of the source run and the latest
+    assessment are joined; the block is calculated on read and not stored)."""
+    if not risk_ids:
+        return {}
+    rows = connection.execute(
+        text(
+            """
+            SELECT r.id, r.source_run_id,
+                   res.result_document -> 'financial' -> 'total' ->> 'loss_kzt' AS single_loss_kzt,
+                   latest.id IS NOT NULL AS has_assessment,
+                   latest.annual_frequency, latest.likelihood,
+                   latest.residual_annual_frequency, latest.residual_likelihood
+            FROM risk_register_entry r
+            LEFT JOIN simulation_result res ON res.run_id = r.source_run_id
+            LEFT JOIN LATERAL (
+                SELECT id, annual_frequency, likelihood,
+                       residual_annual_frequency, residual_likelihood
+                FROM risk_assessment
+                WHERE risk_id = r.id
+                ORDER BY assessed_at DESC, id DESC LIMIT 1
+            ) latest ON true
+            WHERE r.id = ANY(:ids)
+            """
+        ),
+        {"ids": list(risk_ids)},
+    ).mappings().all()
+    result: dict[UUID, dict] = {}
+    for row in rows:
+        assessment = (
+            {
+                "annual_frequency": row["annual_frequency"],
+                "likelihood": row["likelihood"],
+                "residual_annual_frequency": row["residual_annual_frequency"],
+                "residual_likelihood": row["residual_likelihood"],
+            }
+            if row["has_assessment"]
+            else None
+        )
+        result[row["id"]] = fin_calc.risk_ale(
+            single_loss_kzt=row["single_loss_kzt"],
+            assessment=assessment,
+            source=fin_calc.NOTE_NO_SOURCE_RUN if row["source_run_id"] is None else None,
+        )
+    return result
+
+
+def _risk_read(connection, row) -> RiskRead:
+    return RiskRead(**row, financial=_risk_financials(connection, [row["id"]]).get(row["id"]))
+
+
 def _risk_row(connection, risk_id: UUID, organization_id: UUID, *, lock: bool = False):
     if lock:
         connection.execute(
@@ -348,6 +408,20 @@ def _validate_user(connection, user_id: UUID | None, organization_id: UUID) -> N
         )
 
 
+def _validate_run(connection, run_id: UUID, organization_id: UUID) -> None:
+    found = connection.execute(
+        text("SELECT 1 FROM simulation_run WHERE id = :id AND organization_id = :organization_id"),
+        {"id": run_id, "organization_id": organization_id},
+    ).scalar_one_or_none()
+    if found is None:
+        raise ProblemException(
+            status=422,
+            code="risk.run_invalid",
+            title="Invalid simulation run",
+            detail="The run was not found",
+        )
+
+
 def _validate_references(connection, payload: RiskCreate, organization_id: UUID) -> None:
     _validate_user(connection, payload.owner_user_id, organization_id)
     if payload.model_id is not None:
@@ -363,17 +437,7 @@ def _validate_references(connection, payload: RiskCreate, organization_id: UUID)
                 detail="The model was not found",
             )
     if payload.source_run_id is not None:
-        found = connection.execute(
-            text("SELECT 1 FROM simulation_run WHERE id = :id AND organization_id = :organization_id"),
-            {"id": payload.source_run_id, "organization_id": organization_id},
-        ).scalar_one_or_none()
-        if found is None:
-            raise ProblemException(
-                status=422,
-                code="risk.run_invalid",
-                title="Invalid simulation run",
-                detail="The run was not found",
-            )
+        _validate_run(connection, payload.source_run_id, organization_id)
     if payload.asset_ids:
         valid = set(
             connection.execute(
@@ -426,7 +490,11 @@ def list_risks(
             text(_RISK_SELECT + " WHERE " + where + " ORDER BY r.updated_at DESC LIMIT :limit OFFSET :offset"),
             parameters,
         ).mappings().all()
-    return RiskPage(items=[RiskRead(**row) for row in rows], total=total, limit=limit, offset=offset)
+        financials = _risk_financials(connection, [row["id"] for row in rows])
+    return RiskPage(
+        items=[RiskRead(**row, financial=financials.get(row["id"])) for row in rows],
+        total=total, limit=limit, offset=offset,
+    )
 
 
 @router.post("/risks", response_model=RiskRead, status_code=201)
@@ -469,6 +537,7 @@ def create_risk(payload: RiskCreate, request: Request, response: Response, user:
                 after_hash=current_etag.strip('"'),
                 details={"code": payload.code, "asset_count": len(payload.asset_ids)},
             )
+            read = _risk_read(connection, row)
     except IntegrityError as exc:
         raise ProblemException(
             status=409,
@@ -477,15 +546,16 @@ def create_risk(payload: RiskCreate, request: Request, response: Response, user:
             detail="The risk code already exists",
         ) from exc
     response.headers["ETag"] = current_etag
-    return RiskRead(**row)
+    return read
 
 
 @router.get("/risks/{risk_id}", response_model=RiskRead)
 def get_risk(risk_id: UUID, response: Response, user: RiskReader) -> RiskRead:
     with get_engine().connect() as connection:
         row = _require_risk(connection, risk_id, user.organization_id)
+        read = _risk_read(connection, row)
     response.headers["ETag"] = _etag(dict(row))
-    return RiskRead(**row)
+    return read
 
 
 @router.patch("/risks/{risk_id}", response_model=RiskRead)
@@ -505,6 +575,8 @@ def update_risk(
         changes = payload.model_dump(exclude_unset=True)
         if "owner_user_id" in changes:
             _validate_user(connection, changes["owner_user_id"], user.organization_id)
+        if changes.get("source_run_id") is not None:
+            _validate_run(connection, changes["source_run_id"], user.organization_id)
         assignments = [f"{name} = :{name}" for name in changes]
         assignments.extend(["version_no = version_no + 1", "updated_at = clock_timestamp()"])
         connection.execute(
@@ -523,10 +595,21 @@ def update_risk(
             correlation_id=request.state.correlation_id,
             before_hash=before_etag.strip('"'),
             after_hash=after_etag.strip('"'),
-            details={"fields": sorted(changes)},
+            details={
+                "fields": sorted(changes),
+                **(
+                    {
+                        "source_run_id_before": str(before["source_run_id"]) if before["source_run_id"] else None,
+                        "source_run_id_after": str(after["source_run_id"]) if after["source_run_id"] else None,
+                    }
+                    if "source_run_id" in changes
+                    else {}
+                ),
+            },
         )
+        read = _risk_read(connection, after)
     response.headers["ETag"] = after_etag
-    return RiskRead(**after)
+    return read
 
 
 def _assessment_read(row) -> AssessmentRead:

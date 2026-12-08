@@ -11,6 +11,7 @@ from sqlalchemy import text
 from aegis_nexus.audit import append_audit
 from aegis_nexus.auth import AuthenticatedUser, validate_csrf
 from aegis_nexus.authorization import require_permission
+from aegis_nexus import financial as fin_calc
 from aegis_nexus.comparison import compare_results
 from aegis_nexus.database import get_engine
 from aegis_nexus.financials import (
@@ -84,6 +85,52 @@ def _comparison_run(connection, run_id: UUID, organization_id: UUID):
     ).mappings().one_or_none()
 
 
+def _resolve_frequency(
+    connection, payload: ComparisonCreate, organization_id: UUID
+) -> tuple[Decimal | None, str]:
+    """FIN-1.0 section 5: event frequency from the request, from the risk or the default of one per year."""
+    if payload.annual_frequency is not None:
+        return Decimal(payload.annual_frequency), "request"
+    if payload.risk_id is None:
+        return None, "assumed_one_per_year"
+    risk = connection.execute(
+        text(
+            "SELECT id FROM risk_register_entry "
+            "WHERE id = :id AND organization_id = :organization_id"
+        ),
+        {"id": payload.risk_id, "organization_id": organization_id},
+    ).first()
+    if risk is None:
+        raise ProblemException(
+            status=404,
+            code="comparison.risk_not_found",
+            title="Risk not found",
+            detail="The risk must exist in the current organization",
+        )
+    assessment = connection.execute(
+        text(
+            """
+            SELECT annual_frequency, likelihood FROM risk_assessment
+            WHERE risk_id = :risk_id ORDER BY assessed_at DESC, id DESC LIMIT 1
+            """
+        ),
+        {"risk_id": payload.risk_id},
+    ).mappings().one_or_none()
+    if assessment is None:
+        raise ProblemException(
+            status=409,
+            code="comparison.risk_not_assessed",
+            title="Risk not assessed",
+            detail="The risk has no assessment to take the event frequency from",
+        )
+    frequency, kind = fin_calc.effective_frequency(
+        assessment["annual_frequency"], assessment["likelihood"]
+    )
+    if frequency is None:  # likelihood is a required 1..5 value, so this is not expected
+        return None, "assumed_one_per_year"
+    return frequency, "risk_assessment" if kind == "assessment" else "risk_likelihood_scale"
+
+
 def _build_comparison(
     connection,
     payload: ComparisonCreate,
@@ -133,11 +180,22 @@ def _build_comparison(
             title="Baseline and treated pair required",
             detail="Baseline must have no control set and treated must have a control set",
         )
+    frequency, frequency_source = _resolve_frequency(connection, payload, organization_id)
+    baseline_document = dict(baseline["result_document"])
+    treated_document = dict(treated["result_document"])
+    financial = fin_calc.comparison_financial(
+        baseline_financial=baseline_document.get("financial"),
+        treated_financial=treated_document.get("financial"),
+        annual_frequency=frequency,
+        frequency_source=frequency_source,
+        risk_id=None if payload.risk_id is None else str(payload.risk_id),
+    )
     document = compare_results(
         baseline_run_id=str(baseline["id"]),
         treated_run_id=str(treated["id"]),
-        baseline=dict(baseline["result_document"]),
-        treated=dict(treated["result_document"]),
+        baseline=baseline_document,
+        treated=treated_document,
+        financial=financial,
     )
     return document, baseline, treated
 

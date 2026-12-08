@@ -14919,6 +14919,19 @@
               }
             ],
             "title": "Owner User Id"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id",
+            "description": "Since 0.23.0-working: link the risk to another simulation run of the organization (422 risk.run_invalid otherwise; null removes the link). The ALE of the risk uses the financial result of this run."
           }
         },
         "additionalProperties": false,
