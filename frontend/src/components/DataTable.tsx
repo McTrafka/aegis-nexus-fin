@@ -9,6 +9,8 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
   align?: 'left' | 'right' | 'center';
   width?: string;
+  /** Доп. класс ячейки и заголовка (например, cell-nowrap, col-notes). */
+  className?: string;
 }
 
 /** Таблица с состояниями loading / empty / error. */
@@ -22,6 +24,7 @@ export function DataTable<T>({
   empty = t('common.tblEmpty'),
   caption,
   onRowClick,
+  tableClassName,
 }: {
   columns: Column<T>[];
   rows: T[] | undefined;
@@ -32,6 +35,8 @@ export function DataTable<T>({
   empty?: ReactNode;
   caption?: string;
   onRowClick?: (row: T) => void;
+  /** Доп. класс таблицы (например, table--compact). */
+  tableClassName?: string;
 }) {
   if (error) return <ErrorPanel error={error} onRetry={onRetry} />;
   if (loading && !rows) return <div className="table-state"><Spinner /></div>;
@@ -39,12 +44,12 @@ export function DataTable<T>({
 
   return (
     <div className="table-wrap">
-      <table className={`table ${onRowClick ? 'table--clickable' : ''}`}>
+      <table className={`table ${onRowClick ? 'table--clickable' : ''} ${tableClassName ?? ''}`.trim()}>
         {caption && <caption className="sr-only">{caption}</caption>}
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={c.align ? `ta-${c.align}` : undefined} style={c.width ? { width: c.width } : undefined}>
+              <th key={c.key} scope="col" className={[c.align ? `ta-${c.align}` : '', c.className ?? ''].filter(Boolean).join(' ') || undefined} style={c.width ? { width: c.width } : undefined}>
                 {c.header}
               </th>
             ))}
@@ -61,7 +66,7 @@ export function DataTable<T>({
               } : undefined}
             >
               {columns.map((c) => (
-                <td key={c.key} className={c.align ? `ta-${c.align}` : undefined}>
+                <td key={c.key} className={[c.align ? `ta-${c.align}` : '', c.className ?? ''].filter(Boolean).join(' ') || undefined}>
                   {c.render(r)}
                 </td>
               ))}

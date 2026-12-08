@@ -195,7 +195,7 @@ export const common = defineMessages(
 
     // --- blocks.tsx, DataTable, ServerExport, InfraViewSwitch ---
     blkNotInApi: 'нет в API',
-    blkNotInApiTitle: 'Нет в API {version}: {what}',
+    blkNotInApiTitle: 'Нет в API: {what}',
     blkNoDataTitle: 'Нет данных в API {version}',
     blkWillAppear: 'Блок появится после добавления в контракт:',
     tblEmpty: 'Нет данных',
@@ -526,7 +526,7 @@ export const common = defineMessages(
     uiPagerRange: '{from}–{to} of {total}',
 
     blkNotInApi: 'not in API',
-    blkNotInApiTitle: 'Not in API {version}: {what}',
+    blkNotInApiTitle: 'Not in API: {what}',
     blkNoDataTitle: 'No data in API {version}',
     blkWillAppear: 'This block will appear once the following is added to the contract:',
     tblEmpty: 'No data',
@@ -854,7 +854,7 @@ export const common = defineMessages(
     uiPagerRange: '{total} ішінен {from}–{to}',
 
     blkNotInApi: 'API-де жоқ',
-    blkNotInApiTitle: 'API {version} ішінде жоқ: {what}',
+    blkNotInApiTitle: 'API-де жоқ: {what}',
     blkNoDataTitle: 'API {version} ішінде деректер жоқ',
     blkWillAppear: 'Бұл блок келісімшартқа мына нәрсе қосылғаннан кейін пайда болады:',
     tblEmpty: 'Деректер жоқ',

@@ -77,7 +77,7 @@ const columns = (names: ReadonlyMap<string, string> | undefined, mc: boolean): C
   }
   cols.push(
     { key: 'loss', header: mc ? t('fin.colMean') : t('fin.colLoss'), align: 'right', render: (s) => <strong>{money(s.loss_kzt, s)}</strong> },
-    { key: 'flags', header: t('fin.colFlags'), render: (s) => <Flags s={s} mc={mc} /> },
+    { key: 'flags', header: t('fin.colFlags'), className: 'col-notes', render: (s) => <Flags s={s} mc={mc} /> },
   );
   return cols;
 };
@@ -126,7 +126,7 @@ export function FinancialPanel({
       {!total.complete && <Notice tone="warn">{t('fin.incomplete')}</Notice>}
 
       <Card title={t('fin.servicesTitle')}>
-        <DataTable columns={columns(serviceNames, mc)} rows={financial.services} rowKey={(s) => s.service_id} empty={t('fin.noServices')} caption={t('fin.servicesTitle')} />
+        <DataTable tableClassName="table--compact" columns={columns(serviceNames, mc)} rows={financial.services} rowKey={(s) => s.service_id} empty={t('fin.noServices')} caption={t('fin.servicesTitle')} />
       </Card>
 
       {notes.length > 0 && (

@@ -226,3 +226,25 @@ for (const w of [320, 390, 768, 1366]) {
     await visit('/console/simulation/controls');
   });
 }
+
+test('1280 px: таблицы финансов помещаются без горизонтального переполнения', async ({ page: pg }) => {
+  await pg.setViewportSize({ width: 1280, height: 800 });
+  await mockApi(pg, { loggedIn: true, financial: true });
+  const visit = async (url: string, tableSel: string, tab?: string | RegExp) => {
+    await pg.goto(url);
+    await pg.waitForLoadState('networkidle');
+    if (tab) {
+      await pg.getByRole('tab', { name: tab }).click();
+      await pg.waitForLoadState('networkidle');
+    }
+    await expect(pg.locator(tableSel).first()).toBeVisible();
+    const o = await pg.evaluate<{ page: number; tables: number[] }>(
+      `({ page: document.documentElement.scrollWidth - document.documentElement.clientWidth, tables: Array.from(document.querySelectorAll('${tableSel}')).map((w) => w.scrollWidth - w.clientWidth) })`,
+    );
+    expect(o.page, `страница ${url}`).toBeLessThanOrEqual(0);
+    expect(Math.max(0, ...o.tables), `таблица внутри контейнера ${url}`).toBeLessThanOrEqual(0);
+  };
+  await visit(`/console/infrastructure/models/${M}`, '.table-wrap:has([data-testid="svc-fin-table"])', /Бизнес-сервисы/);
+  await visit(`/console/simulation/runs/${B}`, '[data-testid="fin-panel"] .table-wrap', 'Финансы');
+  await visit('/console/risks', '.table-wrap:has([data-testid="risk-code"])');
+});

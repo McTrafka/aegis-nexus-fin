@@ -141,7 +141,6 @@ export function SimulationPage() {
         <Kpi icon="target" label={t('sim.spReady')} value={scenarios.data ? published.length : undefined} loading={scenarios.isLoading} to="/console/simulation/scenarios" />
         <Kpi icon="play" label={t('sim.spLaunched')} tone="steel" value={runs.data?.total} loading={runs.isLoading} to="/console/simulation/runs" />
         <Kpi icon="chart" label={t('sim.spAvgResult')} unavailable={t('sim.spAvgResultNA')} />
-        <Kpi icon="alert" label={t('sim.spNeedImprove')} tone="amber" unavailable={t('sim.spGapsNA')} />
       </div>
 
       {loadErr && <ErrorPanel error={loadErr} />}

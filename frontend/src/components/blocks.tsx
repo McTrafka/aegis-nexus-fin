@@ -50,7 +50,7 @@ export function Kpi({
   return to && !unavailable ? (
     <Link className={cls} to={to}>{body}</Link>
   ) : (
-    <div className={cls} title={unavailable ? t('common.blkNotInApiTitle', { version: OPENAPI_VERSION, what: unavailable }) : undefined}>{body}</div>
+    <div className={cls} title={unavailable ? unavailable : undefined}>{body}</div>
   );
 }
 

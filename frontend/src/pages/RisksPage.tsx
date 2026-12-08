@@ -34,7 +34,7 @@ export const columns = (onAssess?: (r: RiskRead) => void): Column<RiskRead>[] =>
   { key: 'status', header: t('infra.mpStatus'), render: (r) => <StatusBadge status={r.status} /> },
   { key: 'actions', header: t('infra.rgColActions'), render: (r) => `${r.open_action_count} / ${r.action_count}` },
   ...(onAssess
-    ? [{ key: 'assess', header: '', render: (r: RiskRead) => <button type="button" className="btn btn--sm" onClick={() => onAssess(r)}>{t('fin.assessBtn')}</button> }]
+    ? [{ key: 'assess', header: '', className: 'cell-nowrap', render: (r: RiskRead) => <button type="button" className="btn btn--sm" onClick={() => onAssess(r)}>{t('fin.assessBtn')}</button> }]
     : []),
 ];
 
@@ -65,6 +65,7 @@ export function RisksPage() {
 
       <Card title={t('infra.rgRegisterTitle')}>
         <DataTable
+          tableClassName="table--compact"
           columns={columns(can('POST /api/v1/risks/{risk_id}/assessments') ? setAssessing : undefined)}
           rows={risks.data?.items}
           rowKey={(r) => r.id}
