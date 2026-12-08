@@ -166,7 +166,7 @@ def test_render_monte_carlo_templates_exact_strings() -> None:
         "Типичный ущерб (p50) — 4 500 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P90", "F-FIN-P95"]) == (
         "Неблагоприятный ущерб (p90) — 9 000 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
-    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: ущерб 4 000 000 ₸."
+    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: средний ущерб 4 000 000 ₸."
 
 
 def test_render_total_without_loss_and_money_rounding() -> None:
