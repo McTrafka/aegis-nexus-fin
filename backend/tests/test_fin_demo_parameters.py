@@ -249,7 +249,7 @@ def test_amounts_match_contract_pattern():
     values = [s[f] for s in DATA_JSON["services"] for f in demo.SERVICE_FIELDS] + \
              [c[f] for c in DATA_JSON["control_sets"] for f in demo.CONTROL_SET_FIELDS]
     assert len(DATA_JSON["services"]) == 5
-    assert sum(v is None for v in values) == 1  # только штраф внутреннего офиса
+    assert sum(v is None for v in values) == 0  # все параметры заданы: статус расчёта не «неполный»
     assert all(AMOUNT.match(v) for v in values if v is not None)
     assert all(s["is_synthetic"] for s in DATA_JSON["services"]) and all(c["is_synthetic"] for c in DATA_JSON["control_sets"])
     assert "СИНТЕТИЧЕСК" in DATA_JSON["_note"]
@@ -280,6 +280,9 @@ def test_full_run_then_rerun_changes_nothing(stand, capsys):
     compared = [b for _, p, b in state.writes if p == "/api/v1/simulation-comparisons"]
     assert compared == [{"baseline_run_id": mc[None], "treated_run_id": mc["c2"], "risk_id": compared[0]["risk_id"]}]
     assert "(Монте-Карло — по среднему ущербу)" in out
+    main = next(r for r in state.risks.values() if r["code"] == DATA_JSON["demo_runs"]["main_risk_code"])
+    assert main["source_run_id"] == mc[None]  # ALE главного риска — по тому же запуску, что «без мер» в сравнении
+    assert compared[0]["risk_id"] == main["id"]
     assert "Заметка: в детерминированном режиме" in out  # одинаковый снимок ущерба у обоих запусков в фикстуре
     det = [b for b in launched if b["parameter_set_version_id"] == "ps-det" and b["master_seed"] == 20261211]
     assert {b["scenario_version_id"] for b in launched} == {"sv1"} and len(det) == 2

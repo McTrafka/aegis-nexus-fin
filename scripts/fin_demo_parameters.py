@@ -337,6 +337,14 @@ def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip
             raise DemoError("укажите demo_runs.scenario_name: у демо-рисков нет запусков, сценарий не определить")
         scenario_version_id = with_runs[0]["source_run"]["scenario_version_id"]
         print(f"Сценарий: как у запуска риска {with_runs[0]['code']}")
+    main_risk_code = cfg.get("main_risk_code")
+    if main_risk_code is not None:
+        main = next((r for r in risks if r["code"] == main_risk_code), None)
+        if main is None:
+            raise DemoError(f"demo_runs.main_risk_code «{main_risk_code}» нет среди risk_codes")
+        if (main.get("source_run") or {}).get("scenario_version_id") != scenario_version_id:
+            raise DemoError(f"риск {main_risk_code} относится к другому сценарию, чем главный демо-сценарий: "
+                            "его ALE нельзя считать по запуску главного сценария")
     parameter_sets = client.get_all("/api/v1/parameter-sets")
     deterministic = latest_published(parameter_sets, model_id=model_id, mode="deterministic",
                                      name=cfg.get("deterministic_parameter_set_name"), what="Параметры (детерм.)")
@@ -351,7 +359,7 @@ def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip
         iterations = monte_carlo_iterations(iterations, monte_carlo.get("monte_carlo_iterations"))
     return {"scenario_version_id": scenario_version_id, "deterministic_id": deterministic["id"],
             "monte_carlo_id": monte_carlo_id, "seed": seed, "iterations": iterations,
-            "control_set_name": set_name}
+            "control_set_name": set_name, "main_risk_code": main_risk_code}
 
 
 def step_runs(client: Client, plan: dict, sets: dict[str, dict], ctx: dict):
@@ -399,11 +407,29 @@ def load_risks(client: Client, data: dict) -> list[dict]:
     return risks
 
 
-def step_risks(client: Client, risks: list[dict], ctx: dict) -> tuple[int, int]:
+def step_risks(client: Client, risks: list[dict], ctx: dict, runs: dict | None = None,
+               main_risk_code: str | None = None) -> tuple[int, int]:
+    """Повтор исходного запуска каждого риска; главный риск (demo_runs.main_risk_code) — к запуску
+    Монте-Карло без мер главного сценария (или детерминированному без мер), чтобы ALE риска и ALE «без мер»
+    в сравнении считались по одному и тому же запуску."""
     print("Шаг 3. Демо-риски: перепривязка к запуску с финансовой оценкой")
     relinked = unchanged = 0
+    runs = runs or {}
     for risk in risks:
         source = risk["source_run"]
+        if risk["code"] == main_risk_code:
+            what = "Монте-Карло без мер" if "monte_carlo" in runs else "детерминированный без мер"
+            if ctx["dry_run"]:
+                print(f"  {risk['code']}: будет привязан к запуску главного сценария ({what})")
+                continue
+            run_id = runs.get("monte_carlo") or runs.get("baseline")
+            if run_id is None:
+                raise DemoError(f"нет запуска без мер главного сценария для риска {risk['code']}")
+            if relink(client, risk, run_id):
+                relinked += 1
+            else:
+                unchanged += 1
+            continue
         if source is None:
             print(f"  {risk['code']}: нет запуска-источника — пропущен (ALE не рассчитать)")
             continue
@@ -416,25 +442,33 @@ def step_risks(client: Client, risks: list[dict], ctx: dict) -> tuple[int, int]:
         run_id = launch(client, body, f"{risk['code']}: повтор запуска с теми же входами", ctx)
         if ctx["dry_run"]:
             continue
-        if run_id == risk["source_run_id"]:
+        if relink(client, risk, run_id):
+            relinked += 1
+        else:
             unchanged += 1
-            print(f"  {risk['code']}: {UNCHANGED}")
-            continue
-        _, headers = client.get(f"/api/v1/risks/{risk['id']}", with_headers=True)
-        etag = headers.get("ETag")
-        if not etag:
-            raise DemoError("сервер не вернул ETag риска")
-        client.send("PATCH", f"/api/v1/risks/{risk['id']}", {"source_run_id": run_id},
-                    headers={"If-Match": etag})
-        updated = client.get(f"/api/v1/risks/{risk['id']}")
-        ale = (updated.get("financial") or {}).get("ale_kzt")
-        shown = "нет данных" if ale is None else f"{money(ale):,.0f} ₸".replace(",", " ")
-        print(f"  {risk['code']}: перепривязан, ALE {shown}")
-        relinked += 1
     return relinked, unchanged
 
 
-def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: int) -> None:
+def relink(client: Client, risk: dict, run_id: str) -> bool:
+    """PATCH source_run_id с If-Match; False — риск уже ссылается на этот запуск."""
+    if run_id == risk["source_run_id"]:
+        print(f"  {risk['code']}: {UNCHANGED}")
+        return False
+    _, headers = client.get(f"/api/v1/risks/{risk['id']}", with_headers=True)
+    etag = headers.get("ETag")
+    if not etag:
+        raise DemoError("сервер не вернул ETag риска")
+    client.send("PATCH", f"/api/v1/risks/{risk['id']}", {"source_run_id": run_id},
+                headers={"If-Match": etag})
+    updated = client.get(f"/api/v1/risks/{risk['id']}")
+    ale = (updated.get("financial") or {}).get("ale_kzt")
+    shown = "нет данных" if ale is None else f"{money(ale):,.0f} ₸".replace(",", " ")
+    print(f"  {risk['code']}: перепривязан, ALE {shown}")
+    return True
+
+
+def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: int,
+                     main_risk_code: str | None = None) -> None:
     """POST /simulation-comparisons пишет запись аудита, поэтому вызываем его только после перепривязки рисков
     (она случается, когда появились новые запуски); при полностью идемпотентном прогоне сравнение пропускается."""
     if runs.get("monte_carlo") and runs.get("monte_carlo_treated"):
@@ -447,7 +481,8 @@ def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: in
         print("Сравнение «без мер / с мерами»: пропущено (новых запусков и перепривязок нет)")
         return
     body: dict[str, Any] = {"baseline_run_id": pair[0], "treated_run_id": pair[1]}
-    assessed = next((r for r in risks if r.get("latest_inherent_score") is not None), None)
+    ordered = sorted(risks, key=lambda r: r["code"] != main_risk_code)  # главный риск — первым
+    assessed = next((r for r in ordered if r.get("latest_inherent_score") is not None), None)
     if assessed is not None:
         body["risk_id"] = assessed["id"]
     reply = client.send("POST", "/api/v1/simulation-comparisons", body)
@@ -494,12 +529,12 @@ def run(client: Client, data: dict, dry_run: bool, *, only_parameters: bool = Fa
         return 0
     ctx = {"dry_run": dry_run, "fingerprint": fingerprint(data), "suffix": suffix, "timeout": timeout, "poll": poll}
     runs = step_runs(client, plan, sets, ctx)
-    relinked, unchanged = step_risks(client, risks, ctx)
+    relinked, unchanged = step_risks(client, risks, ctx, runs, plan["main_risk_code"])
     if dry_run:
         print("План (dry-run): запуски и перепривязка рисков не выполнялись")
         return 0
     print(f"Итог по рискам: перепривязано {relinked}, без изменений {unchanged}")
-    print_comparison(client, runs, risks, relinked)
+    print_comparison(client, runs, risks, relinked, plan["main_risk_code"])
     return 0
 
 
