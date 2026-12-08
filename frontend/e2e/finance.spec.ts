@@ -309,3 +309,57 @@ test('рабочая панель, 1280 px: финансовые экраны б
     expect(Math.max(0, ...o.tables), `таблицы ${url}`).toBeLessThanOrEqual(0);
   }
 });
+
+test('рабочая панель: без права сравнения — пустое состояние «нет права», без запросов сравнения', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true, as: 'viewer-only' });
+  await pg.goto(`/workspace/simulations/${B}`);
+  await expect(pg.getByTestId('fin-panel')).toBeVisible();
+  await expect(pg.getByText('Экономика мер доступна ролям с правом сравнения запусков.')).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toHaveCount(0);
+  expect(api.comparisonBodies).toEqual([]);
+});
+
+test('рабочая панель: пара не найдена — понятное пустое состояние, при неполной проверке — «среди последних»', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true, runIdsOnly: [T] });
+  await pg.goto(`/workspace/simulations/${T}`);
+  await expect(pg.getByText('Экономика мер не рассчитана: нет парного запуска', { exact: false })).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toHaveCount(0);
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true, financial: true, runIdsOnly: [T], runsTotal: 500 });
+  await pg2.goto(`/workspace/simulations/${T}`);
+  await expect(pg2.getByText('Среди последних 1 из 500 запусков', { exact: false }).first()).toBeVisible();
+  await expect(pg2.getByText('нет парного запуска')).toHaveCount(0);
+});
+
+test('рабочая панель: роль без права правки модели не видит ссылку на консоль; 403 на параметры — нейтральное сообщение', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true, as: 'viewer-only' });
+  await pg.goto('/workspace/infrastructure');
+  await expect(pg.getByTestId('ws-svc-fin-table')).toBeVisible();
+  await expect(pg.getByTestId('ws-svc-fin-edit')).toHaveCount(0);
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true, financial: true });
+  await pg2.route(`**/api/v1/models/${M}/business-services/financials`, (route) =>
+    route.fulfill({ status: 403, contentType: 'application/problem+json', body: JSON.stringify({ status: 403, title: 'Forbidden', code: 'auth.forbidden', detail: 'no' }) }));
+  await pg2.goto('/workspace/infrastructure');
+  await expect(pg2.getByText('Нет доступа к финансовым параметрам сервисов.')).toBeVisible();
+  await expect(pg2.getByText('нет бизнес-сервисов', { exact: false })).toHaveCount(0);
+});
+
+test('рабочая панель: запросы сравнения — один при загрузке, +1 при выборе риска, ни одного при вводе до blur', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${B}`);
+  await expect(pg.getByTestId('econ')).toBeVisible();
+  await pg.waitForLoadState('networkidle');
+  expect(api.comparisonBodies.length).toBe(1);
+  await pg.locator('#ws-freq-mode').selectOption('risk');
+  await pg.locator('#ws-freq-risk').selectOption({ index: 1 });
+  await expect.poll(() => api.comparisonBodies.length).toBe(2);
+  expect(api.comparisonBodies[1]).toHaveProperty('risk_id');
+  await pg.locator('#ws-freq-mode').selectOption('manual');
+  await pg.locator('#ws-freq-manual').fill('0.5');
+  await pg.waitForTimeout(500);
+  expect(api.comparisonBodies.length).toBe(2);
+  await pg.locator('#ws-freq-manual').blur();
+  await expect.poll(() => api.comparisonBodies.length).toBe(3);
+  expect(api.comparisonBodies[2]).toMatchObject({ annual_frequency: '0.5' });
+});

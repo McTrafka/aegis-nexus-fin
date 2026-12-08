@@ -211,11 +211,11 @@ function RunView({ runId }: { runId: string }) {
 
       {check && <PairSection check={check} treated={treated} canCompare={canCompare} onRetry={() => runs.refetch()} />}
       {check && canResult && (check.state === 'pair-found' && check.pair && canCompare ? (
-        <WorkspaceEconomics baselineId={check.pair.baseline.id} treatedId={check.pair.treated.id} modelId={r.model_id} />
+        <WorkspaceEconomics key={`${check.pair.baseline.id}:${check.pair.treated.id}`} baselineId={check.pair.baseline.id} treatedId={check.pair.treated.id} modelId={r.model_id} />
       ) : check.state === 'pair-found' && !canCompare ? (
         <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason="no-right" /></Card>
       ) : check.state === 'pair-not-found' ? (
-        <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason="no-pair" /></Card>
+        <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason={check.coverage === 'checked-partial' ? 'partial' : 'no-pair'} checked={check.checked} total={check.total} /></Card>
       ) : null)}
 
       <Card title={t('sim.srWhatModeled')}>

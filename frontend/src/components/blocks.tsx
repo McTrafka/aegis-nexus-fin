@@ -2,7 +2,6 @@
 
 import type { ReactNode } from 'react';
 import { Link, NavLink } from 'react-router';
-import { OPENAPI_VERSION } from '../api/contractVersion';
 import { t } from '../i18n/core';
 import { useAuth } from '../auth/AuthProvider';
 import { allowed, type NavItem } from '../navigation';
@@ -50,7 +49,7 @@ export function Kpi({
   return to && !unavailable ? (
     <Link className={cls} to={to}>{body}</Link>
   ) : (
-    <div className={cls} title={unavailable ? unavailable : undefined}>{body}</div>
+    <div className={cls} title={unavailable ? t('common.blkNotInApiTitle', { what: unavailable }) : undefined}>{body}</div>
   );
 }
 
@@ -60,7 +59,7 @@ export function NotInApi({ title, needs, children }: { title?: string; needs: st
     <div className="na" role="note">
       <div className="na__icon"><Icon name="plug" /></div>
       <div>
-        <div className="na__title">{title ?? t('common.blkNoDataTitle', { version: OPENAPI_VERSION })}</div>
+        <div className="na__title">{title ?? t('common.blkNoDataTitle')}</div>
         <div className="na__text">{t('common.blkWillAppear')}</div>
         <ul className="na__list">{needs.map((n) => <li key={n}>{n}</li>)}</ul>
         {children}

@@ -300,7 +300,7 @@ export function OverviewPage() {
             </Card>
           )}
 
-          {canRisks && risks.data && <RiskMoneyCard risks={risks.data.items} canOpen={canRisks} />}
+          {canRisks && risks.data && <RiskMoneyCard risks={risks.data.items} total={risks.data.total} canOpen={canRisks} />}
 
         </div>
         <Card title={t('sim.ovWorkflowTitle')}>

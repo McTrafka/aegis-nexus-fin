@@ -2,6 +2,7 @@
 // Правка — в технической консоли; ссылка показывается только роли с правом изменения модели.
 
 import { Link } from 'react-router';
+import { isApiError } from '../api/problem';
 import { useServiceFinancials } from '../api/queries';
 import { useAuth } from '../auth/AuthProvider';
 import { t } from '../i18n/core';
@@ -15,16 +16,21 @@ const amount = (v: string | null | undefined) => (v == null || v === '' ? t('fin
 
 export function WorkspaceServiceFinancials({ modelId }: { modelId: string }) {
   const { can } = useAuth();
-  const q = useServiceFinancials(modelId, can('GET /api/v1/models/{model_id}/business-services/financials'));
+  const allowed = can('GET /api/v1/models/{model_id}/business-services/financials');
+  const q = useServiceFinancials(modelId, allowed);
   const rows = q.data?.items ?? [];
+  const forbidden = isApiError(q.error) && q.error.status === 403;
   const canEdit = can('PUT /api/v1/models/{model_id}/business-services/{service_id}/financials');
+  if (!allowed) return null;
   return (
     <Card
       title={t('fin.svcTitle')}
       actions={canEdit ? <Link to={consoleUrl.model(modelId)} className="btn btn--sm btn--ghost" data-testid="ws-svc-fin-edit">{t('fin.wsSvcEdit')}</Link> : undefined}
     >
       <p className="small muted">{t('fin.wsSvcReadonly')}</p>
-      {q.error ? (
+      {forbidden ? (
+        <EmptyState>{t('fin.wsSvcNoAccess')}</EmptyState>
+      ) : q.error ? (
         <ErrorPanel error={q.error} onRetry={() => q.refetch()} compact />
       ) : q.isLoading ? (
         <Spinner />

@@ -71,6 +71,7 @@ export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselin
   );
 }
 
-export function WorkspaceEconomicsEmpty({ reason }: { reason: 'no-right' | 'no-pair' }) {
-  return <Notice tone="info">{reason === 'no-right' ? t('fin.wsEconNoRight') : t('fin.wsEconNoPair')}</Notice>;
+export function WorkspaceEconomicsEmpty({ reason, checked, total }: { reason: 'no-right' | 'no-pair' | 'partial'; checked?: number; total?: number | null }) {
+  const text = reason === 'no-right' ? t('fin.wsEconNoRight') : reason === 'partial' ? t('sim.srPartial', { checked: checked ?? 0, total: total ?? '—' }) : t('fin.wsEconNoPair');
+  return <Notice tone="info">{text}</Notice>;
 }

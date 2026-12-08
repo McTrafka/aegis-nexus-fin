@@ -26,8 +26,9 @@ export function summarizeAle(risks: readonly RiskRead[]): { total: number; count
   return { total, count, top };
 }
 
-export function RiskMoneyCard({ risks, canOpen }: { risks: readonly RiskRead[]; canOpen: boolean }) {
+export function RiskMoneyCard({ risks, total, canOpen }: { risks: readonly RiskRead[]; total?: number; canOpen: boolean }) {
   const s = summarizeAle(risks);
+  const partial = total !== undefined && total > risks.length;
   return (
     <Card title={t('fin.ovMoneyTitle')} actions={canOpen ? <Link to={ROUTES.workspaceRisks} className="btn btn--sm btn--ghost">{t('fin.ovMoneyLink')}</Link> : undefined}>
       <div data-testid="overview-money">
@@ -40,6 +41,8 @@ export function RiskMoneyCard({ risks, canOpen }: { risks: readonly RiskRead[]; 
               <Stat label={t('fin.ovMoneyTop')} value={formatKztCompact(s.top.financial?.ale_kzt)} hint={`${s.top.code} — ${localizeData(s.top.title)}`} tone="warn" />
             </div>
             <p className="small muted">{t('fin.ovMoneyNote', { n: s.count })}</p>
+            {partial && <p className="small muted" data-testid="overview-money-partial">{t('fin.ovMoneyPartial', { n: risks.length, total })}</p>}
+            <p className="small muted">{t('fin.ovMoneyOverlap')}</p>
           </>
         )}
       </div>

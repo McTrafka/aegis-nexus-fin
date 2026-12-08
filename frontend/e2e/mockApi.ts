@@ -242,6 +242,8 @@ export interface MockOptions {
   runsTotal?: number;
   /** Реестр рисков неполный: total больше числа возвращённых записей (как при > 200 рисках). */
   risksTotal?: number;
+  /** Показывать в журнале запусков только эти запуски (например, без пары). */
+  runIdsOnly?: string[];
   /** Реестр рисков пуст. */
   risksEmpty?: boolean;
   /** Длинное название риска RSK-002 и его мер — проверка переносов. */
@@ -623,7 +625,8 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
       return json(route, fx('RunAccepted', { run_id: NEW_RUN, status: 'queued', status_url: `/api/v1/simulation-runs/${NEW_RUN}`, result_url: `/api/v1/simulation-runs/${NEW_RUN}/result`, correlation_id: 'c-run' }), 202);
     }
     if (p === '/simulation-runs') {
-      const items = created ? [newRunState(), ...runs.map(runResponse)] : runs.map(runResponse);
+      const shown = opts.runIdsOnly ? runs.filter((r) => opts.runIdsOnly!.includes(r.id)) : runs;
+      const items = created ? [newRunState(), ...shown.map(runResponse)] : shown.map(runResponse);
       return json(route, fx('RunPage', { ...page('RunPage', items), total: opts.runsTotal ?? items.length }));
     }
     if (p === `/simulation-runs/${NEW_RUN}`) {
