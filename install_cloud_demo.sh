@@ -315,7 +315,7 @@ verify_release_tree() {
     grep -qx "    image: $FRONTEND_IMAGE" "$PROJECT_DIR/compose.backend.yaml" || fail "compose.backend.yaml does not use $FRONTEND_IMAGE"
     grep -qx "    image: $POSTGRES_IMAGE" "$PROJECT_DIR/compose.yaml" || fail "compose.yaml does not use $POSTGRES_IMAGE"
     grep -qx "    image: $EDGE_IMAGE" "$PROJECT_DIR/compose.cloud.yaml" || fail "compose.cloud.yaml does not pin the edge image"
-    grep -q "\"version\": \"0.12.0-working\"" "$PROJECT_DIR/frontend/package.json" || fail "frontend/package.json is not 0.11.2-working"
+    grep -q "\"version\": \"0.12.0-working\"" "$PROJECT_DIR/frontend/package.json" || fail "frontend/package.json is not 0.12.0-working"
     grep -q "contract/${CONTRACT_FILE##*/}" "$PROJECT_DIR/frontend/package.json" || fail "frontend types are not generated from $CONTRACT_FILE"
     ok "release tree: files, migration checksums (${#MIGRATIONS[@]}), image versions, contract"
 }
