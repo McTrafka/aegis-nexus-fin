@@ -24,7 +24,7 @@ PG_DSN = os.environ.get("AEGIS_TEST_PG_DSN")
 pytestmark = pytest.mark.skipif(not PG_DSN, reason="AEGIS_TEST_PG_DSN is not set")
 
 M17 = "0017_experimental_external_training.sql"
-BEFORE = [m for m in base.MIGRATIONS if m != M17]
+BEFORE = base.MIGRATIONS[:base.MIGRATIONS.index(M17)]  # 0001-0016 (later migrations are not applied yet)
 APP_PASSWORD = "app-" + secrets.token_hex(8)
 
 

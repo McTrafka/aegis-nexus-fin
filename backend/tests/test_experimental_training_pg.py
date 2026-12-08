@@ -22,7 +22,7 @@ import test_external_training_api as base
 PG_DSN = os.environ.get("AEGIS_TEST_PG_DSN")
 pytestmark = pytest.mark.skipif(not PG_DSN, reason="AEGIS_TEST_PG_DSN is not set")
 
-MIGRATIONS = base.MIGRATIONS  # 0001-0017
+MIGRATIONS = base.MIGRATIONS  # 0001-0018
 APP_PASSWORD = "app-" + secrets.token_hex(8)
 WORKER_PASSWORD = "wrk-" + secrets.token_hex(8)
 TRAINING = base.TRAINING

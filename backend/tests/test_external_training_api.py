@@ -38,7 +38,7 @@ MIGRATIONS = [
     # with the SECURITY DEFINER functions owned by the non-superuser aegis_function_owner (0014).
     "0013_security_definer_hardening.sql",
     "0014_security_definer_owner_hardening.sql", "0015_dataset_use_infrastructure_import.sql",
-    "0016_import_dataset_commit_guard.sql", "0017_experimental_external_training.sql",
+    "0016_import_dataset_commit_guard.sql", "0017_experimental_external_training.sql", "0018_financial_parameters.sql",
 ]
 PASSWORD = "it-" + secrets.token_hex(12)
 APP_PASSWORD = "app-" + secrets.token_hex(8)
