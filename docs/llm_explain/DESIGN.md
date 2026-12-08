@@ -117,3 +117,22 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
 - CI: `E2E · LLM explanation on real backend (stub model)` — настоящие API и PostgreSQL 17, детерминированная
   заглушка Ollama (`scripts/ollama_explain_stub.py`). Это проверка сервера, **не** качества модели.
 - Оценка настоящей модели на 8 CPU / 32 ГБ: [EVALUATION_PLAN.md](EVALUATION_PLAN.md) (ещё не выполнялась).
+
+## 8. Финансовые факты (FIN-5, экспериментально)
+
+Настройка `llm_explain_financial_enabled` (по умолчанию `false`). Выключена или в документе нет блока `financial` —
+факты, `facts_sha256`, `PROMPT_VERSION` (`explain-prompt-1`), `SYSTEM_PROMPT` и схема вывода не меняются.
+
+Включена и блок есть — режим `explain-prompt-2-fin` (свои системный промпт и enum шаблонов; `prompt_version` в аудите
+и в ответе отражает режим):
+
+- Факты (только числа и коды, имён нет): `F-FIN-TOTAL` (`financial_total`: mode, loss_kzt, complete, is_synthetic);
+  для Монте-Карло `F-FIN-MEAN/P50/P90/P95` (`financial_quantile`); до 5 сервисов с наибольшим ущербом
+  `F-FIN-SERVICE-NN` (`service_loss`; `label` — имя сервиса, модели не уходит); пометки `F-FIN-NOTE-<code>`
+  (`financial_note`, коды FIN-1.0 §6; `data_loss_not_calculated` есть всегда).
+- Шаблоны: `financial_total`, `financial_typical_and_tail` (нижний, затем верхний из P50 < P90 < P95; MEAN не
+  допускается), `service_loss`, `financial_note`; плюс прежние. Не более 8 утверждений.
+- Рендер на сервере: суммы `9 250 000 ₸` (без копеек, `ROUND_HALF_UP`), часы с запятой, тексты пометок — ровно RU-тексты
+  FIN-1.0 §6, при `is_synthetic` в `financial_total` добавляется «(синтетические параметры)». Валидатор fail closed.
+- Ограничение: ответ `ExplanationResult` в опубликованном контракте (шаблоны, `fact_id`, `kind`, поля фактов) закрыт;
+  подключение режима в роутере требует аддитивного расширения контракта (см. PR).
