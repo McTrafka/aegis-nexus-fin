@@ -33,7 +33,9 @@ import type {
   RunRead,
   TrainCreate,
   LlmDraftAccept,
+  AssessmentCreate,
 } from './types';
+import type { ControlSetFinancialsWrite, ServiceFinancialsWrite } from '../lib/finance';
 
 /** Максимальный limit для коллекций по контракту (limit ≤ 200). */
 export const PAGE_MAX = 200;
@@ -56,7 +58,9 @@ export const qk = {
   run: (id: string) => ['run', id] as const,
   result: (id: string) => ['run', id, 'result'] as const,
   cascade: (id: string) => ['run', id, 'cascade'] as const,
-  comparison: (b: string, t: string) => ['comparison', b, t] as const,
+  comparison: (b: string, t: string, risk = '', freq = '') => ['comparison', b, t, risk, freq] as const,
+  serviceFinancials: (id: string) => ['model', id, 'service-financials'] as const,
+  controlSetFinancials: (id: string) => ['control-set', id, 'financials'] as const,
   mlCaps: ['ml', 'capabilities'] as const,
   mlDatasets: ['ml', 'datasets'] as const,
   mlModels: ['ml', 'models'] as const,
@@ -318,13 +322,23 @@ export function useExportRun(id: string) {
 }
 
 // ---------- comparison ----------
-export function useComparison(baselineId: string, treatedId: string) {
+/** Сравнение; risk_id и annual_frequency (0.23.0) взаимоисключающие и необязательные. */
+export function useComparison(baselineId: string, treatedId: string, extra: { risk_id?: string | null; annual_frequency?: string | null } = {}) {
+  const risk = extra.risk_id ?? '';
+  const freq = risk ? '' : extra.annual_frequency ?? '';
   return useQuery({
-    queryKey: qk.comparison(baselineId, treatedId),
-    queryFn: () => api.comparisons.create({ baseline_run_id: baselineId, treated_run_id: treatedId }),
+    queryKey: qk.comparison(baselineId, treatedId, risk, freq),
+    queryFn: () =>
+      api.comparisons.create({
+        baseline_run_id: baselineId,
+        treated_run_id: treatedId,
+        ...(risk ? { risk_id: risk } : freq ? { annual_frequency: freq } : {}),
+      }),
     enabled: !!baselineId && !!treatedId && baselineId !== treatedId,
     retry: 0,
     staleTime: 60_000,
+    // при смене только частоты прежний ответ остаётся на экране (без спиннера); для другой пары запусков — нет
+    placeholderData: (prev, prevQuery) => (prevQuery && prevQuery.queryKey[1] === baselineId && prevQuery.queryKey[2] === treatedId ? prev : undefined),
   });
 }
 
@@ -830,5 +844,50 @@ export function useComponentProvenance(modelId: string | null | undefined, compo
     queryFn: ({ signal }) => api.components.provenance(modelId as string, componentId as string, signal),
     enabled: enabled && !!modelId && !!componentId,
     retry: false,
+  });
+}
+
+// ---------- финансовые параметры (FIN-1.0, 0.23.0) ----------
+export const useServiceFinancials = (modelId: string | null | undefined, enabled = true) =>
+  useQuery({
+    queryKey: qk.serviceFinancials(modelId ?? ''),
+    queryFn: ({ signal }) => api.businessServices.financials(modelId ?? '', signal),
+    enabled: enabled && !!modelId,
+    retry: 0,
+  });
+
+export function useSaveServiceFinancials(modelId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ serviceId, body }: { serviceId: string; body: ServiceFinancialsWrite }) => api.businessServices.putFinancials(modelId, serviceId, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.serviceFinancials(modelId) }),
+  });
+}
+
+export const useControlSetFinancials = (controlSetId: string, enabled = true) =>
+  useQuery({
+    queryKey: qk.controlSetFinancials(controlSetId),
+    queryFn: ({ signal }) => api.controlSets.financials(controlSetId, signal),
+    enabled: enabled && !!controlSetId,
+    retry: 0,
+  });
+
+export function useSaveControlSetFinancials(controlSetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ControlSetFinancialsWrite) => api.controlSets.putFinancials(controlSetId, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.controlSetFinancials(controlSetId) }),
+  });
+}
+
+/** Новая оценка риска (5×5 и необязательные годовые частоты). */
+export function useAssessRisk(riskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AssessmentCreate) => api.risks.assess(riskId, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.risks });
+      qc.invalidateQueries({ queryKey: qk.risk(riskId) });
+    },
   });
 }

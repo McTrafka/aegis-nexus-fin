@@ -27,6 +27,7 @@ import {
   viewCounts,
   type RiskView,
 } from '../lib/riskCard';
+import { formatKztCompact } from '../lib/finance';
 import { consoleAvailable } from '../navigation';
 import { ROUTES, workspaceUrl } from '../routes';
 import { lazyRecord, t } from '../i18n/core';
@@ -72,6 +73,8 @@ function RiskRow({ r }: { r: RiskRead }) {
             <span title={r.status}>{labelCap(RISK_STATUS_LABEL, r.status)}</span>
             {' · '}
             <span>{t('infra.rlOpenActions', { n: r.open_action_count })}</span>
+            {' · '}
+            <span data-testid="risk-row-ale">{t('fin.aleShort', { v: formatKztCompact(r.financial?.ale_kzt) })}</span>
           </span>
           {attention && (
             <span className="risk-row__attention" data-testid="risk-attention">

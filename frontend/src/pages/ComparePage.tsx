@@ -1,11 +1,12 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useBusinessServices, useComparison, useComponents, useExportComparison, useRun, useRunResult, useRuns } from '../api/queries';
+import { useBusinessServices, useComparison, useComponents, useExportComparison, useRisks, useRun, useRunResult, useRuns } from '../api/queries';
 import { useLabels } from '../api/useLabels';
 import { useAuth } from '../auth/AuthProvider';
 import { ReductionChart } from '../components/Charts';
 import { DataTable, type Column } from '../components/DataTable';
 import { ErrorPanel } from '../components/ErrorPanel';
+import { ComparisonEconomics } from '../components/ComparisonEconomics';
 import { ServerExport } from '../components/ServerExport';
 import { Card, Field, Notice, PageHeader, Spinner, Stat } from '../components/ui';
 import { checkPairing, itemDeltas, normalizeComparison, type Delta, type ItemDelta, type PairingCheck } from '../lib/compare';
@@ -14,6 +15,8 @@ import { formatNumber, formatPercent, shortId } from '../lib/format';
 import { normalizeResult } from '../lib/result';
 import { assetNameUnavailable, withComponentNames } from '../lib/runOutcome';
 import { chartLabels, idHint, withServiceNames } from '../lib/names';
+import { parseFrequencyInput, type ComparisonFinancial } from '../lib/finance';
+import { localizeData } from '../i18n/demoData';
 import { t } from '../i18n/core';
 
 function tone(d: Delta) {
@@ -67,12 +70,30 @@ export function ComparePage() {
   const tRun = useRun(treatedId);
   const bRes = useRunResult(baselineId || null);
   const tRes = useRunResult(treatedId || null);
+  // Частота события для ALE/ROSI: по умолчанию 1 в год, из риска или вручную (взаимоисключающие)
+  const [freqMode, setFreqMode] = useState<'default' | 'risk' | 'manual'>('default');
+  const [riskId, setRiskId] = useState('');
+  const [manualFreq, setManualFreq] = useState('');
+  const [appliedFreq, setAppliedFreq] = useState(''); // применяется по blur / Enter — не на каждое нажатие
+  const manual = parseFrequencyInput(manualFreq);
+  const manualInvalid = freqMode === 'manual' && !manual.ok;
+  const applyManual = () => setAppliedFreq(manual.ok && manual.value ? manual.value : '');
+  const extra = freqMode === 'risk' && riskId ? { risk_id: riskId } : freqMode === 'manual' && appliedFreq ? { annual_frequency: appliedFreq } : {};
+  const hasExtra = 'risk_id' in extra || 'annual_frequency' in extra;
+  const canListRisks = can('GET /api/v1/risks');
+  const risksQ = useRisks(canListRisks);
+  // основное сравнение не зависит от выбора частоты; экономика мер — отдельный запрос с risk_id / annual_frequency
   const server = useComparison(baselineId, treatedId);
-  // названия активов и бизнес-сервисов — из модели сравниваемых запусков (как на карточке запуска)
+  const econ = useComparison(baselineId, treatedId, extra);
+  const econFailed = hasExtra && !!econ.error;
+  const econFinancial = econFailed ? undefined : ((econ.data ?? server.data) as { financial?: ComparisonFinancial | null } | undefined)?.financial;  // названия активов и бизнес-сервисов — из модели сравниваемых запусков (как на карточке запуска)
   const modelId = bRun.data?.model_id ?? tRun.data?.model_id ?? '';
   const comps = useComponents(modelId);
   const svcs = useBusinessServices(modelId);
-  const exporter = useExportComparison({ baseline_run_id: baselineId, treated_run_id: treatedId });
+  const exporter = useExportComparison({ baseline_run_id: baselineId, treated_run_id: treatedId, ...(econFailed ? {} : extra) });
+  const modelRisks = (risksQ.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId);
+  // выбранный риск относится к модели прежней пары запусков — при смене пары или модели сбрасываем
+  useEffect(() => { setRiskId(''); }, [baselineId, treatedId, modelId]);
 
   const view = useMemo(() => {
     if (!bRun.data || !tRun.data) return null;
@@ -122,6 +143,31 @@ export function ComparePage() {
             </select>
           </Field>
         </div>
+        <div className="form form--grid" data-testid="freq-controls">
+          <Field label={t('fin.cmpFreqMode')} htmlFor="freq-mode" hint={t('fin.cmpFreqModeHint')}>
+            <select id="freq-mode" value={freqMode} onChange={(e) => setFreqMode(e.target.value as typeof freqMode)}>
+              <option value="default">{t('fin.cmpFreqDefault')}</option>
+              {canListRisks && <option value="risk">{t('fin.cmpFreqFromRisk')}</option>}
+              <option value="manual">{t('fin.cmpFreqManual')}</option>
+            </select>
+          </Field>
+          {freqMode === 'risk' && (
+            <Field label={t('fin.cmpRisk')} htmlFor="freq-risk" hint={!modelRisks.length && !risksQ.isLoading ? t('fin.cmpNoRisks') : undefined}>
+              <select id="freq-risk" value={riskId} onChange={(e) => setRiskId(e.target.value)}>
+                <option value="">{t('sim.gChoose')}</option>
+                {modelRisks.map((x) => <option key={x.id} value={x.id}>{`${x.code} — ${localizeData(x.title)}`}</option>)}
+              </select>
+            </Field>
+          )}
+          {freqMode === 'manual' && (
+            <Field label={t('fin.cmpFreqValue')} htmlFor="freq-manual" error={manualInvalid ? t('fin.errFrequency') : undefined}>
+              <input id="freq-manual" inputMode="decimal" value={manualFreq} onChange={(e) => setManualFreq(e.target.value)} onBlur={applyManual} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManual(); } }} aria-invalid={manualInvalid} />
+            </Field>
+          )}
+        </div>
+        {hasExtra && econ.error && (
+          <div data-testid="freq-error"><ErrorPanel error={econ.error} compact onRetry={() => econ.refetch()} /></div>
+        )}
       </Card>
 
       {!both && <Notice tone="info">{t('sim.cpPickTwo')}</Notice>}
@@ -151,6 +197,8 @@ export function ComparePage() {
               )}
             </>
           )}
+
+          {server.data && !econFailed && !econ.isLoading && <ComparisonEconomics financial={econFinancial} />}
 
           {view.items && (
             <div className="grid-2">

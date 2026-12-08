@@ -874,3 +874,6 @@ pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ws-infra__views .seg__btn { flex: 1 1 auto; justify-content: center; }
   .dep-filters .seg__btn { padding: 0 10px; }
 }
+
+/* FIN-1.0: поля сумм в таблицах финансовых параметров */
+.input-amount { width: 100%; min-width: 88px; max-width: 140px; }

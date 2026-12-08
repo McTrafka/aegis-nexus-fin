@@ -20,6 +20,7 @@ import { useAuth } from '../auth/AuthProvider';
 import type { Operation } from '../auth/rbac';
 import { DataTable, type Column } from '../components/DataTable';
 import { ErrorPanel } from '../components/ErrorPanel';
+import { ServiceFinancialsCard } from '../components/FinancialParams';
 import { Card, Checksum, ConfirmDialog, DateTime, Field, Id, KeyValue, Modal, Notice, PageHeader, Spinner, StatusBadge } from '../components/ui';
 import { useToast } from '../components/Toast';
 import { formatMinutes, formatNumber } from '../lib/format';
@@ -473,6 +474,8 @@ export function ModelDetailPage() {
           <DataTable columns={depCols} rows={deps.data?.items} rowKey={(d) => d.id} loading={deps.isFetching} error={deps.error} onRetry={() => deps.refetch()} empty={t('infra.mdEmptyDependencies')} />
         )}
       </Card>
+
+      {tab === 'services' && <ServiceFinancialsCard modelId={id} modelStatus={model.status} />}
 
       <ConfirmDialog
         open={dialog?.kind === 'action'}
