@@ -307,7 +307,11 @@ def make_server(tmp_path: Path, *, extra_release: dict[str, str] | None = None, 
         target = repo / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((ROOT / name).read_bytes())
-    shutil.copytree(ROOT / "migrations", repo / "migrations")
+    # The 0.22.0 release defined migrations 0001-0017; later forward-only migrations (0018 FIN-1.0)
+    # belong to later releases with their own installers, so the simulated 0.22.0 release omits them.
+    shutil.copytree(ROOT / "migrations", repo / "migrations",
+                    ignore=lambda folder, names: [n for n in names
+                                                  if Path(folder) == ROOT / "migrations" and n[:4] > "0017"])
     for name, content in (extra_release or {}).items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(content, encoding="utf-8")
