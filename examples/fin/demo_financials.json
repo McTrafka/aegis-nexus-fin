@@ -52,13 +52,13 @@
     }
   ],
   "demo_runs": {
-    "_note": "Главный демо-сценарий: scenario_name = null — сценарий запуска первого риска из risk_codes. Наборы параметров: null — последний опубликованный нужного режима.",
+    "_note": "Главный демо-сценарий: scenario_name = null — сценарий запуска первого риска из risk_codes. Наборы параметров: null — последний опубликованный нужного режима. monte_carlo_iterations: null — предел опубликованного набора Монте-Карло (больше предела сервер не примет).",
     "scenario_name": null,
     "deterministic_parameter_set_name": null,
     "monte_carlo_parameter_set_name": null,
     "control_set_name": "Демо: базовый набор мер защиты",
     "master_seed": 20261211,
-    "monte_carlo_iterations": 1000
+    "monte_carlo_iterations": null
   },
   "risk_codes": [
     "DEMO-R01",

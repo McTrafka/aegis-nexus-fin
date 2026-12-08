@@ -280,6 +280,7 @@ def launch(client: Client, body: dict, label: str, ctx: dict) -> str | None:
     total = ((result.get("financial") or {}).get("total") or {}).get("loss_kzt")
     shown = "нет данных" if total is None else f"{money(total):,.0f} ₸".replace(",", " ")
     print(f"  {label}: готов, ущерб за событие {shown}")
+    ctx.setdefault("totals", {})[run["id"]] = total
     return run["id"]
 
 
@@ -301,11 +302,25 @@ def positive_int(cfg: dict, key: str, default: int) -> int:
     return value
 
 
+def monte_carlo_iterations(requested: int | None, limit: Any) -> int:
+    """Итерации Монте-Карло: не больше предела опубликованного набора (иначе сервер ответит 422
+    simulation.iteration_limit_exceeded уже после записи параметров и детерминированных запусков).
+    null в файле данных — ровно предел набора."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise DemoError("у набора параметров Монте-Карло не указан предел итераций (monte_carlo_iterations)")
+    if requested is None:
+        return limit
+    if requested > limit:
+        raise DemoError(f"demo_runs.monte_carlo_iterations = {requested} больше предела набора параметров "
+                        f"Монте-Карло ({limit}); укажите не больше {limit} или null (= предел набора)")
+    return requested
+
+
 def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip_monte_carlo: bool = False) -> dict:
     """Все проверки шага 2 до первой записи: сценарий, наборы параметров, seed, итерации, набор мер."""
     cfg = data.get("demo_runs") or {}
     seed = positive_int(cfg, "master_seed", 20261211)
-    iterations = positive_int(cfg, "monte_carlo_iterations", 1000)
+    iterations = None if cfg.get("monte_carlo_iterations") is None else positive_int(cfg, "monte_carlo_iterations", 0)
     names = [c["name"] for c in control_sets_of(data)]
     set_name = cfg.get("control_set_name") or names[0]
     if set_name not in names:
@@ -329,9 +344,11 @@ def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip
     if skip_monte_carlo:
         print("Монте-Карло: пропущен (--skip-monte-carlo)")
     else:
-        monte_carlo_id = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
-                                          name=cfg.get("monte_carlo_parameter_set_name"),
-                                          what="Параметры (Монте-Карло)")["id"]
+        monte_carlo = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
+                                       name=cfg.get("monte_carlo_parameter_set_name"),
+                                       what="Параметры (Монте-Карло)")
+        monte_carlo_id = monte_carlo["id"]
+        iterations = monte_carlo_iterations(iterations, monte_carlo.get("monte_carlo_iterations"))
     return {"scenario_version_id": scenario_version_id, "deterministic_id": deterministic["id"],
             "monte_carlo_id": monte_carlo_id, "seed": seed, "iterations": iterations,
             "control_set_name": set_name}
@@ -348,10 +365,18 @@ def step_runs(client: Client, plan: dict, sets: dict[str, dict], ctx: dict):
         "treated": launch(client, {**det, "control_set_id": treated_set["id"]},
                           f"детерминированный, с мерами «{treated_set['name']}»", ctx),
     }
+    totals = ctx.get("totals", {})
+    if runs["baseline"] and totals.get(runs["baseline"]) is not None             and totals.get(runs["baseline"]) == totals.get(runs["treated"]):
+        print("  Заметка: в детерминированном режиме меры набора не изменили ущерб. Так бывает, когда меры снижают "
+              "вероятность отказа: детерминированный расчёт её не учитывает, Монте-Карло учитывает. "
+              "Экономику мер смотрите по паре запусков Монте-Карло.")
     if plan["monte_carlo_id"] is not None:
-        runs["monte_carlo"] = launch(
-            client, {**base, "parameter_set_version_id": plan["monte_carlo_id"], "control_set_id": None,
-                     "iterations": iterations}, f"Монте-Карло, {iterations} итераций, без мер", ctx)
+        mc = {**base, "parameter_set_version_id": plan["monte_carlo_id"], "iterations": iterations}
+        runs["monte_carlo"] = launch(client, {**mc, "control_set_id": None},
+                                     f"Монте-Карло, {iterations} итераций, без мер", ctx)
+        runs["monte_carlo_treated"] = launch(client, {**mc, "control_set_id": treated_set["id"]},
+                                             f"Монте-Карло, {iterations} итераций, с мерами «{treated_set['name']}»",
+                                             ctx)
     return runs
 
 
@@ -412,12 +437,16 @@ def step_risks(client: Client, risks: list[dict], ctx: dict) -> tuple[int, int]:
 def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: int) -> None:
     """POST /simulation-comparisons пишет запись аудита, поэтому вызываем его только после перепривязки рисков
     (она случается, когда появились новые запуски); при полностью идемпотентном прогоне сравнение пропускается."""
-    if not runs.get("baseline") or not runs.get("treated"):
+    if runs.get("monte_carlo") and runs.get("monte_carlo_treated"):
+        pair, what = (runs["monte_carlo"], runs["monte_carlo_treated"]), "Монте-Карло — по среднему ущербу"
+    elif runs.get("baseline") and runs.get("treated"):
+        pair, what = (runs["baseline"], runs["treated"]), "детерминированные запуски"
+    else:
         return
     if risks and not relinked:
         print("Сравнение «без мер / с мерами»: пропущено (новых запусков и перепривязок нет)")
         return
-    body: dict[str, Any] = {"baseline_run_id": runs["baseline"], "treated_run_id": runs["treated"]}
+    body: dict[str, Any] = {"baseline_run_id": pair[0], "treated_run_id": pair[1]}
     assessed = next((r for r in risks if r.get("latest_inherent_score") is not None), None)
     if assessed is not None:
         body["risk_id"] = assessed["id"]
@@ -428,7 +457,7 @@ def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: in
         return
     rosi = fin.get("rosi_percent")
     payback = fin.get("payback_years")
-    print("Сравнение «без мер / с мерами» (детерминированные запуски):"
+    print(f"Сравнение «без мер / с мерами» ({what}):"
           f" снижение ALE {money(fin.get('ale_reduction_kzt')) or 0:,.0f} ₸".replace(",", " ")
           + (f", ROSI {rosi} %" if rosi is not None else ", ROSI не рассчитан")
           + (f", окупаемость {payback} лет" if payback is not None else

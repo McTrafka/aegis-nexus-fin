@@ -168,9 +168,9 @@ def make_server(state: State):
                     {"id": "ps-det", "model_id": MODEL_ID, "name": "Демо: детерминированный", "version_no": 1,
                      "mode": "deterministic", "status": "published"},
                     {"id": "ps-mc", "model_id": MODEL_ID, "name": "Демо: Монте-Карло", "version_no": 1,
-                     "mode": "monte_carlo", "status": "published"},
+                     "mode": "monte_carlo", "status": "published", "monte_carlo_iterations": 500},
                     {"id": "ps-mc-draft", "model_id": MODEL_ID, "name": "Черновик", "version_no": 2,
-                     "mode": "monte_carlo", "status": "draft"},
+                     "mode": "monte_carlo", "status": "draft", "monte_carlo_iterations": 5000},
                 ] if not (state.no_mc_set and p["id"] == "ps-mc")])
             elif path == "/api/v1/risks":
                 self.page([self.risk_read(rid) for rid in state.risks])
@@ -253,7 +253,7 @@ def test_amounts_match_contract_pattern():
     assert all(AMOUNT.match(v) for v in values if v is not None)
     assert all(s["is_synthetic"] for s in DATA_JSON["services"]) and all(c["is_synthetic"] for c in DATA_JSON["control_sets"])
     assert "СИНТЕТИЧЕСК" in DATA_JSON["_note"]
-    assert DATA_JSON["demo_runs"]["monte_carlo_iterations"] == 1000
+    assert DATA_JSON["demo_runs"]["monte_carlo_iterations"] is None  # = предел опубликованного набора
 
 
 def test_dry_run_writes_nothing(stand, capsys):
@@ -273,9 +273,14 @@ def test_full_run_then_rerun_changes_nothing(stand, capsys):
     assert len(puts(state)) == 6
     assert all(b["expected_row_version"] is None and b["is_synthetic"] is True for _, _, b in puts(state))
     launched = [b for m, p, b in state.writes if p == "/api/v1/simulation-runs"]
-    # baseline, treated, Монте-Карло + повтор запуска рисков (один и тот же вход у всех четырёх -> один запуск)
+    # baseline, treated, пара Монте-Карло + повтор запуска рисков (один и тот же вход у всех четырёх -> один запуск)
     assert {(b["parameter_set_version_id"], b["control_set_id"], b.get("iterations")) for b in launched} == {
-        ("ps-det", None, None), ("ps-det", "c2", None), ("ps-mc", None, 1000)}
+        ("ps-det", None, None), ("ps-det", "c2", None), ("ps-mc", None, 500), ("ps-mc", "c2", 500)}
+    mc = {r["control_set_id"]: r["id"] for r in state.runs.values() if r["parameter_set_version_id"] == "ps-mc"}
+    compared = [b for _, p, b in state.writes if p == "/api/v1/simulation-comparisons"]
+    assert compared == [{"baseline_run_id": mc[None], "treated_run_id": mc["c2"], "risk_id": compared[0]["risk_id"]}]
+    assert "(Монте-Карло — по среднему ущербу)" in out
+    assert "Заметка: в детерминированном режиме" in out  # одинаковый снимок ущерба у обоих запусков в фикстуре
     det = [b for b in launched if b["parameter_set_version_id"] == "ps-det" and b["master_seed"] == 20261211]
     assert {b["scenario_version_id"] for b in launched} == {"sv1"} and len(det) == 2
     assert all(r["source_run_id"] != OLD_RUN for r in state.risks.values())
@@ -381,6 +386,7 @@ def test_skip_monte_carlo_needs_no_monte_carlo_set(stand, capsys):
     assert run(url, "--skip-monte-carlo") == 0
     out = capsys.readouterr().out
     assert "Монте-Карло: пропущен (--skip-monte-carlo)" in out
+    assert "(детерминированные запуски)" in out
     assert not [b for _, _, b in state.writes if isinstance(b, dict) and b.get("iterations")]
     assert [w for w in state.writes if w[1] == "/api/v1/simulation-runs"]
 
@@ -405,6 +411,31 @@ def test_invalid_demo_runs_numbers_fail_without_writes(stand, tmp_path, capsys):
     other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     assert run(url, "--data", str(other)) == 1
     assert state.writes == [] and "monte_carlo_iterations" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_iterations_above_parameter_set_limit_fail_before_writes(stand, tmp_path, capsys, dry):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["demo_runs"]["monte_carlo_iterations"] = 1000
+    other = tmp_path / "over.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other), *(["--dry-run"] if dry else [])) == 1
+    assert state.writes == []
+    err = capsys.readouterr().err
+    assert "больше предела" in err and "500" in err
+
+
+def test_iterations_within_limit_are_used(stand, tmp_path, capsys):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["demo_runs"]["monte_carlo_iterations"] = 200
+    other = tmp_path / "ok.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 0
+    launched = [b for _, p, b in state.writes if p == "/api/v1/simulation-runs"]
+    assert [b["iterations"] for b in launched if b.get("iterations")] == [200, 200]
+    assert "Монте-Карло, 200 итераций" in capsys.readouterr().out
 
 
 def test_plain_http_refused_without_flag(stand, capsys):
