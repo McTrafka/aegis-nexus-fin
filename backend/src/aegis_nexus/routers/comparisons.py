@@ -49,7 +49,11 @@ class ComparisonCreate(BaseModel):
     )
     risk_id: UUID | None = Field(
         default=None,
-        description="Since 0.23.0-working: take the event frequency from the latest assessment of this risk; mutually exclusive with annual_frequency",
+        description=(
+            "Since 0.23.0-working: take the event frequency from the latest assessment of this risk "
+            "(404 comparison.risk_not_found outside the organization, 409 comparison.risk_not_assessed "
+            "without an assessment); mutually exclusive with annual_frequency"
+        ),
     )
 
     @field_validator("annual_frequency")
