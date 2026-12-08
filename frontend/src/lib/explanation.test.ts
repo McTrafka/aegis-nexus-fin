@@ -22,6 +22,36 @@ describe('AI-объяснение: подписи (issue #84)', () => {
   });
 });
 
+describe('AI-объяснение: финансовые факты', () => {
+  const F = (o: object) => ({ fact_id: 'F', ...o }) as Parameters<typeof factSummary>[0];
+  const nb = (s: string) => s.replace(/\s/g, ' ');
+
+  it('financial_total: детерминированный и Монте-Карло, флаги, null', () => {
+    expect(nb(factSummary(F({ kind: 'financial_total', mode: 'deterministic', loss_kzt: '12345678', complete: true, is_synthetic: false })))).toBe('ущерб за событие: 12 345 678 ₸');
+    expect(nb(factSummary(F({ kind: 'financial_total', mode: 'monte_carlo', loss_kzt: '12345678.4', complete: false, is_synthetic: true })))).toBe(
+      'средний ущерб за событие: 12 345 678 ₸ (часть сервисов без параметров), синтетические данные',
+    );
+    expect(factSummary(F({ kind: 'financial_total', mode: 'deterministic', loss_kzt: null, complete: true }))).toBe('ущерб за событие: нет данных');
+  });
+
+  it('financial_quantile: P90 и среднее', () => {
+    expect(nb(factSummary(F({ kind: 'financial_quantile', quantile: 'p90', value: '5000000' })))).toBe('P90 ущерба: 5 000 000 ₸');
+    expect(nb(factSummary(F({ kind: 'financial_quantile', quantile: 'mean', value: '1500' })))).toBe('средний ущерб: 1 500 ₸');
+  });
+
+  it('service_loss: название как текст, флаги только когда true / неполно', () => {
+    const full = nb(factSummary(F({ kind: 'service_loss', label: '<i>ЦОД</i>', mode: 'deterministic', loss_kzt: '1000', downtime_hours: '4', rto_breached: true, unrecovered_to_horizon: true, complete: false })));
+    expect(full).toBe('сервис «<i>ЦОД</i>»: ущерб 1 000 ₸; простой 4 ч; RTO превышен; не восстановлен к концу сценария; часть параметров не задана');
+    const mc = nb(factSummary(F({ kind: 'service_loss', label: null, mode: 'monte_carlo', loss_kzt: '1000', downtime_hours: '2.5', rto_breached: false, unrecovered_to_horizon: null, complete: true })));
+    expect(mc).toBe('сервис «название недоступно»: средний ущерб 1 000 ₸; простой 2,5 ч');
+  });
+
+  it('financial_note: известный код — текст пометки, неизвестный — как есть', () => {
+    expect(factSummary(F({ kind: 'financial_note', code: 'data_loss_not_calculated' }))).not.toBe('data_loss_not_calculated');
+    expect(factSummary(F({ kind: 'financial_note', code: 'future_code_x' }))).toBe('future_code_x');
+  });
+});
+
 describe('AI-объяснение: жизненный цикл задачи в памяти API', () => {
   const base = { enabled: true, creating: false, createError: null, jobId: 'j1', status: 'queued', jobError: null, startedAt: 0, now: 1000 };
 
