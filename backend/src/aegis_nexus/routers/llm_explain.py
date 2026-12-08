@@ -52,10 +52,11 @@ class ExplanationFact(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    fact_id: str = Field(pattern=r"^F-(MODE|IMPACT|P05|P10|P50|P90|P95|ZERO|ITER|ASSET-[0-9]{2}|SERVICE-[0-9]{2})$")
-    kind: Literal["execution_mode", "impact_score", "quantile", "zero_impact_share", "iterations", "asset_impact", "service_impact"]
+    fact_id: str = Field(pattern=r"^F-(MODE|IMPACT|P05|P10|P50|P90|P95|ZERO|ITER|ASSET-[0-9]{2}|SERVICE-[0-9]{2}|FIN-(TOTAL|MEAN|P50|P90|P95|SERVICE-[0-9]{2}|NOTE-[a-z_]+))$")
+    kind: Literal["execution_mode", "impact_score", "quantile", "zero_impact_share", "iterations", "asset_impact", "service_impact",
+                  "financial_total", "financial_quantile", "service_loss", "financial_note"]
     value: str | int | None = None
-    quantile: Literal["p05", "p10", "p50", "p90", "p95"] | None = None
+    quantile: Literal["p05", "p10", "p50", "p90", "p95", "mean"] | None = None
     final_state: str | None = None
     criticality: str | None = None
     first_impact_step: int | None = None
@@ -63,12 +64,21 @@ class ExplanationFact(BaseModel):
     failure_frequency: str | None = None
     service_impact: str | None = None
     availability: str | None = None
+    mode: str | None = Field(default=None, description="financial_total: deterministic or monte_carlo")
+    loss_kzt: str | None = Field(default=None, description="financial_total / service_loss: loss in KZT (decimal string)")
+    complete: bool | None = None
+    is_synthetic: bool | None = None
+    downtime_hours: str | None = None
+    rto_breached: bool | None = None
+    unrecovered_to_horizon: bool | None = None
+    code: str | None = Field(default=None, description="financial_note: FIN-1.0 note code")
     label: str | None = Field(default=None, description="Untrusted name (asset or service); never sent to the model")
 
 
 class ExplanationStatement(BaseModel):
     template: Literal["mode_meaning", "overall_impact", "typical_and_tail", "low_tail", "no_impact_share",
-                      "asset_affected", "service_affected"]
+                      "asset_affected", "service_affected", "financial_total", "financial_mean",
+                      "financial_typical_and_tail", "service_loss", "financial_note"]
     fact_ids: list[str] = Field(min_length=1, max_length=2)
     text: str = Field(description="Rendered by the server from the template and the fact values, not written by the model")
 
@@ -155,7 +165,8 @@ def create_explanation(run_id: UUID, request: Request, user: ResultReader) -> Ex
     with get_engine().connect() as connection:
         document = _result_document(connection, run_id, user.organization_id)  # 404 other org, 409 not ready
         component_names, service_names = _names(connection, document, user.organization_id)
-    facts = build_facts(document, component_names, service_names)
+    facts = build_facts(document, component_names, service_names,
+                        financial_enabled=settings.llm_explain_financial_enabled)
     correlation_id = request.state.correlation_id
 
     def run(job: DraftJob) -> None:

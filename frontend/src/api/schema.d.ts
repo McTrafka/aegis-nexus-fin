@@ -462,9 +462,9 @@ export interface components {
     /** A fact the server extracted from the result. ``label`` is an untrusted name: it is never sent */
     ExplanationFact: {
       fact_id: string;
-      kind: "execution_mode" | "impact_score" | "quantile" | "zero_impact_share" | "iterations" | "asset_impact" | "service_impact";
+      kind: "execution_mode" | "impact_score" | "quantile" | "zero_impact_share" | "iterations" | "asset_impact" | "service_impact" | "financial_total" | "financial_quantile" | "service_loss" | "financial_note";
       value?: string | number | null;
-      quantile?: "p05" | "p10" | "p50" | "p90" | "p95" | null;
+      quantile?: "p05" | "p10" | "p50" | "p90" | "p95" | "mean" | null;
       final_state?: string | null;
       criticality?: string | null;
       first_impact_step?: number | null;
@@ -472,6 +472,14 @@ export interface components {
       failure_frequency?: string | null;
       service_impact?: string | null;
       availability?: string | null;
+      mode?: string | null;
+      loss_kzt?: string | null;
+      complete?: boolean | null;
+      is_synthetic?: boolean | null;
+      downtime_hours?: string | null;
+      rto_breached?: boolean | null;
+      unrecovered_to_horizon?: boolean | null;
+      code?: string | null;
       label?: string | null;
     };
     ExplanationJobAccepted: {
@@ -504,7 +512,7 @@ export interface components {
       statements: (components["schemas"]["ExplanationStatement"])[];
     };
     ExplanationStatement: {
-      template: "mode_meaning" | "overall_impact" | "typical_and_tail" | "low_tail" | "no_impact_share" | "asset_affected" | "service_affected";
+      template: "mode_meaning" | "overall_impact" | "typical_and_tail" | "low_tail" | "no_impact_share" | "asset_affected" | "service_affected" | "financial_total" | "financial_mean" | "financial_typical_and_tail" | "service_loss" | "financial_note";
       fact_ids: (string)[];
       text: string;
     };

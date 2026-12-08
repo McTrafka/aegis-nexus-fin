@@ -9320,7 +9320,7 @@
         "properties": {
           "fact_id": {
             "type": "string",
-            "pattern": "^F-(MODE|IMPACT|P05|P10|P50|P90|P95|ZERO|ITER|ASSET-[0-9]{2}|SERVICE-[0-9]{2})$",
+            "pattern": "^F-(MODE|IMPACT|P05|P10|P50|P90|P95|ZERO|ITER|ASSET-[0-9]{2}|SERVICE-[0-9]{2}|FIN-(TOTAL|MEAN|P50|P90|P95|SERVICE-[0-9]{2}|NOTE-[a-z_]+))$",
             "title": "Fact Id"
           },
           "kind": {
@@ -9332,7 +9332,11 @@
               "zero_impact_share",
               "iterations",
               "asset_impact",
-              "service_impact"
+              "service_impact",
+              "financial_total",
+              "financial_quantile",
+              "service_loss",
+              "financial_note"
             ],
             "title": "Kind"
           },
@@ -9359,7 +9363,8 @@
                   "p10",
                   "p50",
                   "p90",
-                  "p95"
+                  "p95",
+                  "mean"
                 ]
               },
               {
@@ -9444,6 +9449,97 @@
               }
             ],
             "title": "Availability"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode",
+            "description": "financial_total: deterministic or monte_carlo"
+          },
+          "loss_kzt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loss Kzt",
+            "description": "financial_total / service_loss: loss in KZT (decimal string)"
+          },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete"
+          },
+          "is_synthetic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Synthetic"
+          },
+          "downtime_hours": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downtime Hours"
+          },
+          "rto_breached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rto Breached"
+          },
+          "unrecovered_to_horizon": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrecovered To Horizon"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "financial_note: FIN-1.0 note code"
           },
           "label": {
             "anyOf": [
@@ -9660,7 +9756,12 @@
               "low_tail",
               "no_impact_share",
               "asset_affected",
-              "service_affected"
+              "service_affected",
+              "financial_total",
+              "financial_mean",
+              "financial_typical_and_tail",
+              "service_loss",
+              "financial_note"
             ],
             "title": "Template"
           },
