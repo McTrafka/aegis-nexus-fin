@@ -1,0 +1,69 @@
+{
+  "_note": "СИНТЕТИЧЕСКИЕ допущения для демонстрации FIN-1.0. Суммы выдуманы, не относятся к реальной организации и не являются оценкой реальных потерь. Валюта: тенге (KZT).",
+  "model_name": "Демо-контур: региональный сервис-провайдер (синтетический)",
+  "services": [
+    {
+      "name": "Онлайн-платежи клиентов",
+      "revenue_loss_per_hour_kzt": "4000000",
+      "rto_breach_penalty_kzt": "15000000",
+      "incident_fixed_cost_kzt": "3000000",
+      "data_loss_cost_per_hour_kzt": "2500000",
+      "is_synthetic": true
+    },
+    {
+      "name": "Личный кабинет клиента",
+      "revenue_loss_per_hour_kzt": "1200000",
+      "rto_breach_penalty_kzt": "5000000",
+      "incident_fixed_cost_kzt": "1500000",
+      "data_loss_cost_per_hour_kzt": "600000",
+      "is_synthetic": true
+    },
+    {
+      "name": "Выставление счетов",
+      "revenue_loss_per_hour_kzt": "800000",
+      "rto_breach_penalty_kzt": "3000000",
+      "incident_fixed_cost_kzt": "1000000",
+      "data_loss_cost_per_hour_kzt": "900000",
+      "is_synthetic": true
+    },
+    {
+      "name": "Обслуживание обращений",
+      "revenue_loss_per_hour_kzt": "400000",
+      "rto_breach_penalty_kzt": "2000000",
+      "incident_fixed_cost_kzt": "800000",
+      "data_loss_cost_per_hour_kzt": "200000",
+      "is_synthetic": true
+    },
+    {
+      "name": "Внутренний офис и документооборот",
+      "revenue_loss_per_hour_kzt": "150000",
+      "rto_breach_penalty_kzt": null,
+      "incident_fixed_cost_kzt": "500000",
+      "data_loss_cost_per_hour_kzt": "100000",
+      "is_synthetic": true
+    }
+  ],
+  "control_sets": [
+    {
+      "name": "Демо: базовый набор мер защиты",
+      "implementation_cost_kzt": "45000000",
+      "annual_maintenance_kzt": "9000000",
+      "is_synthetic": true
+    }
+  ],
+  "demo_runs": {
+    "_note": "Главный демо-сценарий: scenario_name = null — сценарий запуска первого риска из risk_codes. Наборы параметров: null — последний опубликованный нужного режима.",
+    "scenario_name": null,
+    "deterministic_parameter_set_name": null,
+    "monte_carlo_parameter_set_name": null,
+    "control_set_name": "Демо: базовый набор мер защиты",
+    "master_seed": 20261211,
+    "monte_carlo_iterations": 1000
+  },
+  "risk_codes": [
+    "DEMO-R01",
+    "DEMO-R02",
+    "DEMO-R03",
+    "DEMO-R04"
+  ]
+}

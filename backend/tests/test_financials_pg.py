@@ -441,12 +441,13 @@ def test_assessment_frequency_validation_returns_422(chain) -> None:
         assert analyst.post(url, json={**base, **bad}).status_code == 422, bad
     assert analyst.get(url).json()["total"] == 0  # nothing was stored
     risk = analyst.get(f"/api/v1/risks/{risk_id}").json()
-    assert risk["financial"] is None
+    # phase B: a risk without an assessment and a source run carries the block with its notes, not null
+    assert risk["financial"]["ale_kzt"] is None and risk["financial"]["notes"] == ["no_assessment", "no_source_run"]
 
 
 # ------------------------------------------------------------------------------------------ result and comparison
 
-def test_result_and_comparison_carry_null_financial_blocks(chain) -> None:
+def test_result_and_comparison_carry_the_financial_blocks(chain) -> None:
     first = chain["first"]
     analyst, admin = chain["clients"]["analyst"], chain["clients"]["admin"]
     by_key = first["by_key"]
@@ -485,14 +486,14 @@ def test_result_and_comparison_carry_null_financial_blocks(chain) -> None:
 
     baseline_id, baseline = run(None)
     treated_id, treated = run(first["control_set_id"])
-    # results of this phase have no financial block: the reply carries the derived null, the checksum is the stored one
-    assert baseline["financial"] is None and treated["financial"] is None
-    assert baseline["result_checksum"] and "financial" in baseline
+    # phase B: new results carry the calculated block (the amounts are checked in test_financial_calc_pg.py)
+    assert baseline["financial"]["method_version"] == "FIN-1.0" and treated["financial"]["mode"] == "deterministic"
+    assert baseline["result_checksum"]
 
     comparison = analyst.post("/api/v1/simulation-comparisons", json={"baseline_run_id": baseline_id, "treated_run_id": treated_id})
     assert comparison.status_code == 200, comparison.text
     document = comparison.json()
-    assert document["financial"] is None
+    assert document["financial"]["annual_frequency_source"] == "assumed_one_per_year"
     assert document["method_version"] == "PAIRED-SEED-1.0" and document["paired"] is True
     assert isinstance(document["impact_score"]["baseline"], str) and isinstance(document["impact_score"]["relative_reduction_percent"], str)
     assert document["baseline_run_id"] == baseline_id and document["treated_run_id"] == treated_id
@@ -501,14 +502,14 @@ def test_result_and_comparison_carry_null_financial_blocks(chain) -> None:
 
     pair = {"baseline_run_id": baseline_id, "treated_run_id": treated_id}
     with_frequency = analyst.post("/api/v1/simulation-comparisons", json={**pair, "annual_frequency": "3.5"})
-    assert with_frequency.status_code == 200 and with_frequency.json()["financial"] is None
+    assert with_frequency.status_code == 200 and with_frequency.json()["financial"]["annual_frequency"] == "3.5"
     with_risk = analyst.post("/api/v1/simulation-comparisons", json={**pair, "risk_id": str(uuid4())})
-    assert with_risk.status_code == 200
+    assert with_risk.status_code == 404 and with_risk.json()["code"] == "comparison.risk_not_found"
     both = analyst.post("/api/v1/simulation-comparisons", json={**pair, "annual_frequency": "3", "risk_id": str(uuid4())})
     assert both.status_code == 422
     for bad in ("1001", "-1", "x", "1.23456"):
         assert analyst.post("/api/v1/simulation-comparisons", json={**pair, "annual_frequency": bad}).status_code == 422, bad
     export = analyst.post("/api/v1/simulation-comparisons/export?format=json", json=pair)
-    assert export.status_code == 200 and "financial" not in export.json()["document"]  # the export document is unchanged
-    # the typed reply is the stored comparison document as before (Decimals as text) plus the financial block
-    assert {k: v for k, v in document.items() if k != "financial"} == export.json()["document"]
+    assert export.status_code == 200 and export.json()["document"]["financial"] == document["financial"]
+    # the typed reply is the exported comparison document (Decimals as text) including the financial block
+    assert document == export.json()["document"]

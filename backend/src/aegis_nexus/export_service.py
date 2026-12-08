@@ -38,6 +38,41 @@ def _csv_bytes(rows: list[tuple[str, str, str, Any]]) -> bytes:
     return stream.getvalue().encode("utf-8")
 
 
+def _notes_text(value: Any) -> str:
+    return ";".join(str(item) for item in value or [])
+
+
+def _financial_result_rows(run_id: str, financial: dict[str, Any]) -> list[tuple[str, str, str, Any]]:
+    """FIN-1.0 section of the result CSV; appended after every other row."""
+    rows: list[tuple[str, str, str, Any]] = [
+        ("financial", run_id, "method_version", financial.get("method_version")),
+        ("financial", run_id, "currency", financial.get("currency")),
+        ("financial", run_id, "mode", financial.get("mode")),
+        ("financial", run_id, "is_synthetic", financial.get("is_synthetic")),
+    ]
+    total = financial.get("total") or {}
+    for metric in (
+        "loss_kzt", "mean_kzt", "p50_kzt", "p90_kzt", "p95_kzt",
+        "services_calculated", "services_without_parameters", "complete",
+    ):
+        rows.append(("financial", run_id, f"total_{metric}", total.get(metric)))
+    rows.append(("financial", run_id, "notes", _notes_text(financial.get("notes"))))
+    for item in financial.get("services") or []:
+        entity_id = str(item.get("service_id", ""))
+        for metric in (
+            "status", "affected", "downtime_minutes", "downtime_hours", "unrecovered_to_horizon",
+            "rto_target_minutes", "rto_breached", "revenue_loss_kzt", "rto_breach_penalty_kzt",
+            "incident_fixed_cost_kzt", "loss_kzt", "data_loss",
+        ):
+            rows.append(("financial_service", entity_id, metric, item.get(metric)))
+        rows.append(
+            ("financial_service", entity_id, "missing_parameters", _notes_text(item.get("missing_parameters")))
+        )
+        for metric, value in (item.get("monte_carlo") or {}).items():
+            rows.append(("financial_service", entity_id, f"monte_carlo_{metric}", value))
+    return rows
+
+
 def result_csv_export(document: dict[str, Any]) -> bytes:
     run_id = str(document.get("run_id", ""))
     rows: list[tuple[str, str, str, Any]] = [
@@ -102,6 +137,9 @@ def result_csv_export(document: dict[str, Any]) -> bytes:
                 ("control_effect", entity_id, "matched", item.get("matched")),
             )
         )
+    # FIN-1.0: results made before the financial module have no block and add no rows.
+    if document.get("financial"):
+        rows.extend(_financial_result_rows(run_id, document["financial"]))
     return _csv_bytes(rows)
 
 
@@ -133,6 +171,12 @@ def comparison_csv_export(document: dict[str, Any]) -> bytes:
                     item["failure_frequency_reduction"],
                 )
             )
+    financial = document.get("financial")
+    if financial:
+        for metric, value in financial.items():
+            if metric == "notes":
+                value = _notes_text(value)
+            rows.append(("financial", treated_run_id, metric, value))
     return _csv_bytes(rows)
 
 
