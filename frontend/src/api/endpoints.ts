@@ -30,6 +30,8 @@ export const endpoints = {
     componentProvenance: (id: string, cid: string) => `/models/${enc(id)}/components/${enc(cid)}/provenance`,
     dependencies: (id: string) => `/models/${enc(id)}/dependencies`,
     businessServices: (id: string) => `/models/${enc(id)}/business-services`,
+    businessServiceFinancials: (id: string) => `/models/${enc(id)}/business-services/financials`,
+    businessServiceFinancialsOne: (id: string, serviceId: string) => `/models/${enc(id)}/business-services/${enc(serviceId)}/financials`,
     dependency: (id: string, did: string) => `/models/${enc(id)}/dependencies/${enc(did)}`,
   },
   scenarios: {
@@ -42,6 +44,7 @@ export const endpoints = {
     list: '/control-sets',
     one: (id: string) => `/control-sets/${enc(id)}`,
     effects: (id: string) => `/control-sets/${enc(id)}/effects`,
+    financials: (id: string) => `/control-sets/${enc(id)}/financials`,
     publish: (id: string) => `/control-sets/${enc(id)}/publish`,
   },
   protectiveControls: {

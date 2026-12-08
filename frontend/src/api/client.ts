@@ -8,6 +8,13 @@
 //  - query-параметры — только объявленные (limit/offset/format).
 
 import { endpoints as E } from './endpoints';
+import type {
+  ControlSetFinancialsRead,
+  ControlSetFinancialsWrite,
+  ServiceFinancialsPage,
+  ServiceFinancialsRead,
+  ServiceFinancialsWrite,
+} from '../lib/finance';
 import { apiRequest, type ApiResponse } from './http';
 import type {
   ApiContractResponse,
@@ -119,6 +126,14 @@ import type {
 } from './types';
 
 /** Копирует только перечисленные поля схемы и отбрасывает undefined. */
+/** Тело сравнения: базовые поля и необязательные risk_id / annual_frequency (0.23.0, взаимоисключающие). */
+function pickComparison(body: ComparisonCreate): ComparisonCreate {
+  const out: ComparisonCreate = { baseline_run_id: body.baseline_run_id, treated_run_id: body.treated_run_id };
+  if (body.risk_id) out.risk_id = body.risk_id;
+  else if (body.annual_frequency) out.annual_frequency = body.annual_frequency;
+  return out;
+}
+
 export function pickFields<T extends object>(src: T, keys: readonly (keyof T)[]): T {
   const out = {} as T;
   for (const k of keys) {
@@ -265,6 +280,15 @@ export const api = {
   businessServices: {
     list: (modelId: string, q?: PageQuery, signal?: AbortSignal) =>
       data(apiRequest<BusinessServicePage>(E.models.businessServices(modelId), { query: page(q), signal })),
+    /** Финансовые параметры сервисов модели, ₸ (0.23.0). */
+    financials: (modelId: string, signal?: AbortSignal) =>
+      data(apiRequest<ServiceFinancialsPage>(E.models.businessServiceFinancials(modelId), { signal })),
+    /** Сохранение параметров одного сервиса; expected_row_version: null — создать, число — обновить (409 при расхождении). */
+    putFinancials: (modelId: string, serviceId: string, body: ServiceFinancialsWrite) =>
+      data(apiRequest<ServiceFinancialsRead>(E.models.businessServiceFinancialsOne(modelId, serviceId), {
+        method: 'PUT',
+        json: pickFields(body, ['revenue_loss_per_hour_kzt', 'data_loss_cost_per_hour_kzt', 'incident_fixed_cost_kzt', 'rto_breach_penalty_kzt', 'is_synthetic', 'expected_row_version']),
+      })),
   },
 
   dependencies: {
@@ -334,6 +358,13 @@ export const api = {
         },
       }),
     publish: (id: string, etag: string | null) => apiRequest<ControlSetRead>(E.controlSets.publish(id), { method: 'POST', ifMatch: etag }),
+    /** Стоимость внедрения и обслуживания набора мер, ₸ (0.23.0). */
+    financials: (id: string, signal?: AbortSignal) => data(apiRequest<ControlSetFinancialsRead>(E.controlSets.financials(id), { signal })),
+    putFinancials: (id: string, body: ControlSetFinancialsWrite) =>
+      data(apiRequest<ControlSetFinancialsRead>(E.controlSets.financials(id), {
+        method: 'PUT',
+        json: pickFields(body, ['implementation_cost_kzt', 'annual_maintenance_kzt', 'is_synthetic', 'expected_row_version']),
+      })),
   },
   protectiveControls: {
     /** Опубликованные меры защиты организации (0.22.0). */
@@ -370,13 +401,13 @@ export const api = {
 
   comparisons: {
     create: (body: ComparisonCreate) =>
-      data(apiRequest<UntypedObject>(E.comparisons.create, { method: 'POST', json: pickFields(body, ['baseline_run_id', 'treated_run_id']) })),
+      data(apiRequest<UntypedObject>(E.comparisons.create, { method: 'POST', json: pickComparison(body) })),
     export: (body: ComparisonCreate, format: ExportFormat) =>
       toFile(
         apiRequest<Blob>(E.comparisons.export, {
           method: 'POST',
           query: { format },
-          json: pickFields(body, ['baseline_run_id', 'treated_run_id']),
+          json: pickComparison(body),
           responseType: 'blob',
         }),
       ),
@@ -551,7 +582,7 @@ export const api = {
     assessments: (id: string, signal?: AbortSignal) => data(apiRequest<AssessmentPage>(E.risks.assessments(id), { signal })),
     assess: (id: string, body: AssessmentCreate) => data(apiRequest<AssessmentRead>(E.risks.assessments(id), {
       method: 'POST',
-      json: pickFields(body, ['likelihood', 'impact', 'residual_likelihood', 'residual_impact', 'rationale']),
+      json: pickFields(body, ['likelihood', 'impact', 'residual_likelihood', 'residual_impact', 'rationale', 'annual_frequency', 'residual_annual_frequency']),
     })),
     actions: (id: string, signal?: AbortSignal) => data(apiRequest<ActionPage>(E.risks.actions(id), { signal })),
     createAction: (id: string, body: ActionCreate) => data(apiRequest<ActionRead>(E.risks.actions(id), {
