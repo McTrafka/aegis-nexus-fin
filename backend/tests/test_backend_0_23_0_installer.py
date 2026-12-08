@@ -249,6 +249,9 @@ def test_versions_match_the_repository() -> None:
     assert f'MIGRATION_SHA256="{migration}"' in installer()
 
 
+API_0_22_0_COMMIT = "735e6242cb3a0fb36f25ea36c77a97eb560e7256"  # main with the backend 0.22.0 API, before FIN-1.0
+
+
 def test_migration_0018_is_additive_for_the_previous_api() -> None:
     """The 0.22.0 API keeps working on the 0018 schema: the new columns are nullable (no default, no NOT NULL),
     the new tables are not referenced by the old API, nothing existing is altered or dropped."""
@@ -262,9 +265,10 @@ def test_migration_0018_is_additive_for_the_previous_api() -> None:
     assert re.findall(r"^ALTER TABLE (\w+)", body, re.M) == ["risk_assessment"]
     grant = section(sql, "GRANT SELECT", ";")
     assert grant == "GRANT SELECT, INSERT, UPDATE ON business_service_financials, control_set_financials TO aegis_app"
-    # the 0.22.0 API (origin/main of the baseline) names its columns on risk_assessment and never touches the new ones
+    # the 0.22.0 API (pinned commit of the 0.22.0 release line, not a moving ref) names its columns on risk_assessment
+    # and never touches the new ones; skipped when the commit is not in the clone (shallow checkout)
     if shutil.which("git") and (ROOT / ".git").exists():
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", "origin/main:backend/src/aegis_nexus/routers/risks.py"],
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{API_0_22_0_COMMIT}:backend/src/aegis_nexus/routers/risks.py"],
                                capture_output=True, text=True, check=False)
         if shown.returncode == 0 and "INSERT INTO risk_assessment" in shown.stdout:
             assert "annual_frequency" not in shown.stdout
