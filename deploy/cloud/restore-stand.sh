@@ -7,13 +7,13 @@
 # host, with the PostgreSQL image of the backup (same image ID), and nothing has been used yet.
 # A fresh install already has the cluster roles (aegis_db_owner from the image, aegis_app LOGIN with
 # the password of secrets/app_db_password, aegis_worker from 0012, aegis_function_owner from 0014)
-# and an empty schema 0001-0017. Therefore roles.sql is NOT applied: the existing roles must equal
+# and an empty schema 0001-0018. Therefore roles.sql is NOT applied: the existing roles must equal
 # the roles recorded in the backup, otherwise nothing is changed. Order:
 #   1. backup integrity (files.tar against its inventory included), release commit, database
 #      name/owner and PostgreSQL image ID = manifest; the ML fingerprint key of the SOURCE stand is
 #      required and must match ml_fingerprint_key_check of the manifest (HMAC of a fixed label);
 #   2. trial restore of the same backup in a temporary PostgreSQL 17 (restore-verify.sh) = PASS;
-#   3. the stand is new and empty: only "postgres" and the stand database, migrations 0001-0017,
+#   3. the stand is new and empty: only "postgres" and the stand database, migrations 0001-0018,
 #      no row in any table but schema_migrations (and the one disabled switch row of migration 0017); roles and memberships = manifest; the quarantine
 #      (<state>/ml-quarantine) and import (<project>/import) directories have no entries;
 #   4. aegis-edge, aegis-frontend, aegis-api stopped (PostgreSQL keeps running); no other session;
@@ -261,14 +261,14 @@ STEP="empty stand"
    == "$(printf '%s\n' "$DB_NAME" postgres | LC_ALL=C sort | paste -sd,)" ]] \
     || fail "the cluster has databases other than postgres and $DB_NAME: not a new stand"
 [[ "$(stand_sql "$DB_NAME" <<<"SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations")" == "$EXPECTED_REGISTRY" ]] \
-    || fail "the stand database is not at migrations 0001-0017"
+    || fail "the stand database is not at migrations 0001-0018"
 ROWS="$(stand_sql "$DB_NAME" <<<"SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text::bigint), 0) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT IN ('schema_migrations', 'ml_external_training_switch')")"
 [[ "$ROWS" == 0 ]] || fail "the stand database holds $ROWS rows: it is not empty, nothing was changed"
 [[ "$(stand_sql postgres <<<"$ROLE_SUMMARY_SQL")" == "$ROLES" ]] \
     || fail "the roles of the stand differ from the roles in the backup; roles.sql is never applied over existing roles: nothing was changed"
 [[ "$(stand_sql postgres <<<"$MEMBERSHIP_SQL")" == "$MEMBERSHIPS" ]] \
     || fail "the role memberships of the stand differ from the backup: nothing was changed"
-pass "new stand: databases postgres and $DB_NAME only, migrations 0001-0017, no data rows; roles and memberships = backup"
+pass "new stand: databases postgres and $DB_NAME only, migrations 0001-0018, no data rows; roles and memberships = backup"
 
 # ------------------------------------------------------------------ 4. stop the application (PostgreSQL keeps running)
 STEP="stop application"
@@ -302,11 +302,11 @@ STEP="compare"
     || fail "database owner or database-level privileges differ from the backup"
 [[ "$(fingerprint_sql "$REPO_DIR" | stand_sql "$DB_NAME")" == "$FINGERPRINT" ]] || fail "owners/ACLs differ from the backup"
 [[ "$(stand_sql "$DB_NAME" <<<"SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations")" == "$EXPECTED_REGISTRY" ]] \
-    || fail "schema_migrations is not 0001-0017"
+    || fail "schema_migrations is not 0001-0018"
 [[ "$(stand_sql "$DB_NAME" <<<"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" == "$TABLES" ]] \
     || fail "public table count differs from the backup"
 [[ "$(stand_sql postgres <<<"$ROLE_SUMMARY_SQL")" == "$ROLES" ]] || fail "roles changed during the restore"
-pass "database owner and privileges, owner/ACL fingerprint (${FINGERPRINT#*|} entries), migrations 0001-0017, $TABLES tables, roles = backup"
+pass "database owner and privileges, owner/ACL fingerprint (${FINGERPRINT#*|} entries), migrations 0001-0018, $TABLES tables, roles = backup"
 
 # ------------------------------------------------------------------ 8. the stored files the rows refer to
 STEP="stored files"

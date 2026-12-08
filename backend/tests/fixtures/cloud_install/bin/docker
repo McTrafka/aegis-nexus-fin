@@ -28,7 +28,7 @@ MIGRATIONS = {
     "0002_ml_foundation.sql": ([], ["ml_dataset"]), "0003_risk_response.sql": ([], ["risk_register_entry"]),
     "0004_migration_registry_repair.sql": (["0002-ml-foundation", "0003-risk-response", "0004"], []),
 }
-for n in range(5, 18):
+for n in range(5, 19):
     MIGRATIONS[f"{n:04d}"] = ([f"{n:04d}"], [])
 
 

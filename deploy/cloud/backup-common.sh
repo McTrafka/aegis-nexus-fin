@@ -3,7 +3,7 @@
 # AEGIS NEXUS cloud demo — checks shared by restore-verify.sh and restore-stand.sh (sourced, not run).
 # The caller defines fail() and pass(). Nothing here changes any state.
 
-readonly EXPECTED_REGISTRY="0001,0002,0002-ml-foundation,0003-risk-response,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017"
+readonly EXPECTED_REGISTRY="0001,0002,0002-ml-foundation,0003-risk-response,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018"
 
 BACKUP_FILES_PY="$(dirname "${BASH_SOURCE[0]}")/backup_files.py"
 # Files referenced by rows: quarantined datasets and import packages (deploy/cloud/backup_files.py).
@@ -52,8 +52,8 @@ PY
     [[ "$DB_ACL" == - ]] && DB_ACL=""
     [[ "$MEMBERSHIPS" == - ]] && MEMBERSHIPS=""
     [[ "$IMAGE_REF" == - ]] && IMAGE_REF=""
-    [[ "$REGISTRY" == "$EXPECTED_REGISTRY" ]] || fail "the manifest records migrations '$REGISTRY', expected 0001-0017"
-    pass "manifest.json: format, file checksums, migrations 0001-0017"
+    [[ "$REGISTRY" == "$EXPECTED_REGISTRY" ]] || fail "the manifest records migrations '$REGISTRY', expected 0001-0018"
+    pass "manifest.json: format, file checksums, migrations 0001-0018"
     python3 -I "$BACKUP_FILES_PY" verify "$dir/files.tar" "$dir/manifest.json" \
         || fail "files.tar does not match the storage inventory of the manifest"
     pass "files.tar = storage inventory ($STORED_OBJECTS stored object(s), sha256 recomputed)"
