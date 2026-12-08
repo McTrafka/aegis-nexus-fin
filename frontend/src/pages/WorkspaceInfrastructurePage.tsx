@@ -8,6 +8,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useAllComponents, useBusinessServices, useDependencies, useModelScenarioDetails, useModels, useRisks } from '../api/queries';
 import { useAuth } from '../auth/AuthProvider';
 import { canReadAnyModel, canReadModelContent, rolesAllowed } from '../auth/rbac';
+import { WorkspaceServiceFinancials } from '../components/WorkspaceServiceFinancials';
 import { InfraViewSwitch } from '../components/InfraViewSwitch';
 import { AssetPassport, InfraKpis, mapHint, Topology } from '../components/InfrastructureView';
 import { ErrorPanel } from '../components/ErrorPanel';
@@ -149,6 +150,7 @@ export function WorkspaceInfrastructurePage() {
                   </Card>
                 </div>
               )}
+              {model && !forbidden && <WorkspaceServiceFinancials modelId={model.id} />}
             </>
           )}
         </>

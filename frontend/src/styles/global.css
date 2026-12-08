@@ -218,8 +218,8 @@ a.kpi:hover { border-color: var(--accent-line); text-decoration: none; }
 .table--clickable tbody tr { cursor: pointer; }
 .table .cell-nowrap, .table td.cell-nowrap { white-space: nowrap; }
 .table .col-notes { min-width: 160px; white-space: normal; overflow-wrap: normal; word-break: normal; }
-.table--compact th { white-space: normal; padding: 8px 6px; vertical-align: bottom; }
-.table--compact td { padding: 8px 6px; font-size: 13.5px; }
+.table--compact th { white-space: normal; padding: 8px 4px; vertical-align: bottom; }
+.table--compact td { padding: 8px 4px; font-size: 13.5px; }
 .table--compact .badge { white-space: normal; line-height: 1.3; border-radius: 12px; }
 .table--compact .input-amount { min-width: 72px; max-width: 112px; }
 .table-state { padding: var(--s4); display: grid; place-items: center; }

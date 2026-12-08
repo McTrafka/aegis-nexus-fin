@@ -44,6 +44,9 @@ import { draftParamsFromRun } from '../lib/simulationLaunch';
 import { consoleUrl, ROUTES, workspaceUrl } from '../routes';
 import { deterministicNote, deterministicTitle, isDeterministic, isMonteCarlo, modeLabel, monteCarloShape } from '../lib/executionSemantics';
 import { ExplanationPanel } from '../components/ExplanationPanel';
+import { FinancialPanel } from '../components/FinancialPanel';
+import { WorkspaceEconomics, WorkspaceEconomicsEmpty } from '../components/WorkspaceEconomics';
+import { extractFinancial } from '../lib/finance';
 import { localizeData } from '../i18n/demoData';
 
 const ToConsole = () => <span className="to-console">{t('sim.ovToConsole')}</span>;
@@ -207,6 +210,13 @@ function RunView({ runId }: { runId: string }) {
       )}
 
       {check && <PairSection check={check} treated={treated} canCompare={canCompare} onRetry={() => runs.refetch()} />}
+      {check && canResult && (check.state === 'pair-found' && check.pair && canCompare ? (
+        <WorkspaceEconomics baselineId={check.pair.baseline.id} treatedId={check.pair.treated.id} modelId={r.model_id} />
+      ) : check.state === 'pair-found' && !canCompare ? (
+        <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason="no-right" /></Card>
+      ) : check.state === 'pair-not-found' ? (
+        <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason="no-pair" /></Card>
+      ) : null)}
 
       <Card title={t('sim.srWhatModeled')}>
         <KeyValue
@@ -380,6 +390,10 @@ function Outcome({ canResult, result, normalized, trace, steps, scenarioName, cs
           )}
         </Card>
       </div>
+
+      <Card title={t('fin.wsRunFinTitle')}>
+        <FinancialPanel financial={extractFinancial(result.data)} serviceNames={new Map((serviceCatalog ?? []).map((s) => [s.id, localizeData(s.name)] as const))} />
+      </Card>
 
       <Card title={t('sim.srChainTitle')}>
         {trace.isLoading ? (

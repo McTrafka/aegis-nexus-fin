@@ -248,3 +248,64 @@ test('1280 px: таблицы финансов помещаются без го�
   await visit(`/console/simulation/runs/${B}`, '[data-testid="fin-panel"] .table-wrap', 'Финансы');
   await visit('/console/risks', '.table-wrap:has([data-testid="risk-code"])');
 });
+
+// ---- Рабочая панель: финансовые данные FIN-1.0 ----
+
+test('рабочая панель: результат запуска — финансы и экономика мер парного запуска', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${B}`);
+  const panel = pg.getByTestId('fin-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('Учёт и расчёты (ERP)')).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toBeVisible();
+  await expect(pg.getByTestId('econ')).toBeVisible();
+  await expect(pg.getByTestId('econ-rosi')).toBeVisible();
+  const body = await text(pg);
+  expect(body).toContain('9 250 000');
+  expect(body).not.toMatch(UUID);
+  expect(api.violations).toEqual([]);
+});
+
+test('рабочая панель: Монте-Карло — квантили; запуск без финансов — «нет данных»', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${T}`);
+  await expect(pg.getByTestId('fin-panel')).toBeVisible();
+  expect(await text(pg)).toContain('P95');
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true });
+  await pg2.goto(`/workspace/simulations/${B}`);
+  await expect(pg2.getByTestId('fin-absent')).toBeVisible();
+});
+
+test('рабочая панель: инфраструктура — параметры сервисов только для чтения', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto('/workspace/infrastructure');
+  const table = pg.getByTestId('ws-svc-fin-table');
+  await expect(table).toBeVisible();
+  await expect(table.locator('input')).toHaveCount(0);
+  await expect(pg.getByTestId('ws-svc-fin-edit')).toBeVisible();
+  expect(await text(pg)).not.toMatch(UUID);
+});
+
+test('рабочая панель: обзор — денежная сводка по рискам', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto('/workspace');
+  const card = pg.getByTestId('overview-money');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('ALE');
+  await expect(card).toContainText('RSK-001');
+});
+
+test('рабочая панель, 1280 px: финансовые экраны без горизонтального переполнения', async ({ page: pg }) => {
+  await pg.setViewportSize({ width: 1280, height: 800 });
+  await mockApi(pg, { loggedIn: true, financial: true });
+  for (const url of [`/workspace/simulations/${B}`, `/workspace/simulations/${T}`, '/workspace/infrastructure', '/workspace', '/console/risks']) {
+    await pg.goto(url);
+    await pg.waitForLoadState('networkidle');
+    const o = await pg.evaluate<{ page: number; tables: number[] }>(
+      "({ page: document.documentElement.scrollWidth - document.documentElement.clientWidth, tables: Array.from(document.querySelectorAll('.table-wrap')).map((w) => w.scrollWidth - w.clientWidth) })",
+    );
+    expect(o.page, `страница ${url}`).toBeLessThanOrEqual(0);
+    expect(Math.max(0, ...o.tables), `таблицы ${url}`).toBeLessThanOrEqual(0);
+  }
+});

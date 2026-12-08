@@ -8,6 +8,7 @@ import { useControlSets, useModels, useRiskDashboard, useRisks, useRuns, useScen
 import { useAuth } from '../auth/AuthProvider';
 import { rolesAllowed, type Operation } from '../auth/rbac';
 import { Kpi } from '../components/blocks';
+import { RiskMoneyCard } from '../components/RiskMoneyCard';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { Icon, type IconName } from '../components/Icon';
 import { Card, DateTime, EmptyState, PageHeader, Spinner, StatusBadge } from '../components/ui';
@@ -298,6 +299,8 @@ export function OverviewPage() {
               </p>
             </Card>
           )}
+
+          {canRisks && risks.data && <RiskMoneyCard risks={risks.data.items} canOpen={canRisks} />}
 
         </div>
         <Card title={t('sim.ovWorkflowTitle')}>
