@@ -600,6 +600,7 @@
       "details": [
         "A statement does not match the response schema",
         "Between 1 and 6 statements are required",
+        "Between 1 and 8 statements are required",
         "The model output does not match the response schema",
         "The model output is not JSON",
         "The model server response has no message content",
@@ -614,6 +615,8 @@
       "details": [
         "A statement is repeated",
         "A statement uses facts of the wrong kind for its template",
+        "financial_mean needs F-FIN-MEAN",
+        "financial_typical_and_tail needs a lower, then a higher quantile of P50, P90, P95",
         "low_tail needs F-P05 or F-P10",
         "typical_and_tail needs a lower, then a higher quantile"
       ]

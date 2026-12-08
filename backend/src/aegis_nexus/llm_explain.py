@@ -283,7 +283,10 @@ def validate_statements(raw: str, facts: list[dict[str, Any]]) -> list[dict[str,
     templates = FIN_TEMPLATES if fin else TEMPLATES
     limit = MAX_STATEMENTS_FIN if fin else MAX_STATEMENTS
     if not 1 <= len(statements) <= limit:
-        raise reject("llm_explain.invalid_output", f"Between 1 and {limit} statements are required")
+        # literal texts: the SPA translates details by exact text (frontend/src/i18n/problemCatalog.json)
+        if fin:
+            raise reject("llm_explain.invalid_output", "Between 1 and 8 statements are required")
+        raise reject("llm_explain.invalid_output", "Between 1 and 6 statements are required")
     by_id = {fact["fact_id"]: fact for fact in facts}
     seen: set[tuple[str, tuple[str, ...]]] = set()
     checked: list[dict[str, Any]] = []
