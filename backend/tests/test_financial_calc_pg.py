@@ -470,6 +470,124 @@ def test_relinking_a_risk_to_a_fresh_run_gives_it_an_ale(chain) -> None:
     assert details["source_run_id_after"] == chain["state"]["baseline_run"]
 
 
+def _foreign_objects(chain) -> dict:
+    """Real objects of a second organization: a published model, a completed run and a risk (built once)."""
+    cached = chain["state"].get("foreign")
+    if cached:
+        return cached
+    import psycopg
+
+    from aegis_nexus.security import hash_password
+    from test_financials_pg import PASSWORD
+
+    env_ = chain["env"]
+
+    def switch(active, inactive):
+        with psycopg.connect(env_["db_dsn"], autocommit=True) as connection:
+            connection.execute("UPDATE organization SET status = 'inactive' WHERE id = %s", (inactive,))
+            connection.execute("UPDATE organization SET status = 'active' WHERE id = %s", (active,))
+
+    with psycopg.connect(env_["db_dsn"], autocommit=True) as connection:
+        for username, role in (("foreign_admin", "Admin"), ("foreign_analyst", "Analyst"), ("foreign_modeler", "Modeler"),
+                               ("foreign_viewer", "Viewer")):
+            user_id = uuid4()
+            connection.execute("INSERT INTO app_user (id, organization_id, username, password_hash, status) "
+                               "VALUES (%s, %s, %s, %s, 'active')", (user_id, env_["org_b"], username, hash_password(PASSWORD)))
+            connection.execute("INSERT INTO user_role (user_id, role) VALUES (%s, %s)", (user_id, role))
+    switch(env_["org_b"], env_["org_a"])
+    try:
+        clients = {"admin": _client("foreign_admin"), "analyst": _client("foreign_analyst"),
+                   "modeler": _client("foreign_modeler"), "viewer": _client("foreign_viewer")}
+        model = _publish_pilot_model(clients)
+        analyst, admin = clients["analyst"], clients["admin"]
+        scenario = analyst.post("/api/v1/scenarios", json={
+            "name": "FIN foreign scenario", "model_id": model["model_id"],
+            "seeds": [{"component_id": model["by_key"]["pilot-api"], "initial_state": "failed", "start_step": 0,
+                       "initial_failure_probability": "1"}],
+            "recoveries": [{"component_id": model["by_key"]["pilot-api"], "recovery_start_delay_steps": 1, "recovery_time_steps": 4}]})
+        assert scenario.status_code == 201, scenario.text
+        done = admin.post(f"/api/v1/scenarios/{scenario.json()['scenario_id']}/versions/{scenario.json()['version_id']}/publish",
+                          json={}, headers={"If-Match": scenario.headers["ETag"]})
+        assert done.status_code == 200, done.text
+        pset = analyst.post("/api/v1/parameter-sets", json={
+            "model_id": model["model_id"], "name": "FIN foreign deterministic", "max_steps": MAX_STEPS,
+            "step_duration_minutes": STEP_MINUTES, "parameters": {}, "mode": "deterministic"})
+        assert pset.status_code == 201, pset.text
+        done = admin.post(f"/api/v1/parameter-sets/{pset.json()['id']}/publish", json={}, headers={"If-Match": pset.headers["ETag"]})
+        assert done.status_code == 200, done.text
+        accepted = analyst.post("/api/v1/simulation-runs", json={
+            "scenario_version_id": scenario.json()["version_id"], "parameter_set_version_id": pset.json()["id"],
+            "control_set_id": None, "master_seed": 7, "include_trace": False},
+            headers={"Idempotency-Key": "fin-" + secrets.token_hex(6)})
+        assert accepted.status_code == 202, accepted.text
+        run_id = accepted.json()["run_id"]
+        risk = analyst.post("/api/v1/risks", json={
+            "code": "FINC-FOREIGN", "title": "FIN foreign risk", "category": "availability",
+            "model_id": model["model_id"], "source_run_id": run_id})
+        assert risk.status_code == 201, risk.text
+        found = {"run_id": run_id, "risk_id": risk.json()["id"], "model_id": model["model_id"]}
+    finally:
+        switch(env_["org_a"], env_["org_b"])
+    chain["state"]["foreign"] = found
+    return found
+
+
+def test_a_run_of_another_organization_cannot_be_linked_to_a_risk(chain) -> None:
+    analyst = chain["clients"]["analyst"]
+    foreign = _foreign_objects(chain)
+    risk_id = _create_risk(chain, "FINC-R2", chain["state"]["baseline_run"])
+    current = analyst.get(f"/api/v1/risks/{risk_id}")
+    assert current.status_code == 200
+
+    patched = analyst.patch(f"/api/v1/risks/{risk_id}", json={"source_run_id": foreign["run_id"]},
+                            headers={"If-Match": current.headers["ETag"]})
+    assert patched.status_code == 422 and patched.json()["code"] == "risk.run_invalid"
+    after = analyst.get(f"/api/v1/risks/{risk_id}")
+    assert after.json()["source_run_id"] == chain["state"]["baseline_run"]
+    assert after.json()["version_no"] == current.json()["version_no"]
+    assert after.json()["financial"] == current.json()["financial"]
+
+    created = analyst.post("/api/v1/risks", json={
+        "code": "FINC-R3", "title": "FIN foreign run", "category": "availability",
+        "model_id": chain["model"]["model_id"], "source_run_id": foreign["run_id"]})
+    assert created.status_code == 422 and created.json()["code"] == "risk.run_invalid"
+    codes = [item["code"] for item in analyst.get("/api/v1/risks?limit=200").json()["items"]]
+    assert "FINC-R3" not in codes
+
+
+def test_a_comparison_cannot_use_a_risk_of_another_organization(chain) -> None:
+    foreign = _foreign_objects(chain)
+    response = _compare(chain, risk_id=foreign["risk_id"])
+    assert response.status_code == 404 and response.json()["code"] == "comparison.risk_not_found"
+
+
+def test_unlinking_a_risk_from_its_run_clears_the_ale_and_is_audited(chain) -> None:
+    analyst = chain["clients"]["analyst"]
+    baseline_run = chain["state"]["baseline_run"]
+    risk_id = _create_risk(chain, "FINC-R4", baseline_run)
+    _assess(chain, risk_id, likelihood=3)
+    current = analyst.get(f"/api/v1/risks/{risk_id}")
+    assert current.json()["financial"]["ale_kzt"] == _money(chain["state"]["baseline_loss"])
+
+    unlinked = analyst.patch(f"/api/v1/risks/{risk_id}", json={"source_run_id": None}, headers={"If-Match": current.headers["ETag"]})
+    assert unlinked.status_code == 200, unlinked.text
+    body = unlinked.json()
+    assert body["source_run_id"] is None and body["version_no"] == current.json()["version_no"] + 1
+    assert body["financial"]["ale_kzt"] is None and body["financial"]["notes"] == ["no_source_run"]
+    assert analyst.get(f"/api/v1/risks/{risk_id}").json()["financial"] == body["financial"]
+
+    from sqlalchemy import text
+
+    from aegis_nexus.database import get_engine
+
+    with get_engine().connect() as connection:
+        details = connection.execute(
+            text("SELECT details FROM audit_event WHERE action = 'risks.update' AND object_id = :id "
+                 "ORDER BY occurred_at DESC LIMIT 1"), {"id": risk_id}).scalar_one()
+    assert details["fields"] == ["source_run_id"]
+    assert details["source_run_id_before"] == baseline_run and details["source_run_id_after"] is None
+
+
 # ------------------------------------------------------------------------------------------ comparisons
 
 def _compare(chain, **extra):
