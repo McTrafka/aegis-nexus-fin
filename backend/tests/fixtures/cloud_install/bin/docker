@@ -28,7 +28,7 @@ MIGRATIONS = {
     "0002_ml_foundation.sql": ([], ["ml_dataset"]), "0003_risk_response.sql": ([], ["risk_register_entry"]),
     "0004_migration_registry_repair.sql": (["0002-ml-foundation", "0003-risk-response", "0004"], []),
 }
-for n in range(5, 18):
+for n in range(5, 19):
     MIGRATIONS[f"{n:04d}"] = ([f"{n:04d}"], [])
 
 
@@ -195,7 +195,7 @@ def exec_(args):
             elif "/api/v1/version" in code:
                 print("0.16.2-working")
             elif "openapi.json" in code:
-                contract = Path(os.environ["FAKE_PROJECT_DIR"]) / "frontend/contract/openapi-0.22.0-working.json"
+                contract = Path(os.environ["FAKE_PROJECT_DIR"]) / "frontend/contract/openapi-0.23.0-working.json"
                 canonical = json.dumps(json.loads(contract.read_text()), sort_keys=True).encode()
                 print("0" * 64 if fails("openapi") else hashlib.sha256(canonical).hexdigest())
             else:

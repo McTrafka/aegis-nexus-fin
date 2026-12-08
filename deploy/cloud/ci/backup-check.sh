@@ -4,7 +4,7 @@
 #   sudo env AEGIS_CI_KEEP_STACK=1 deploy/cloud/ci/install-check.sh     (leaves the stack running)
 #   sudo deploy/cloud/ci/backup-check.sh                                  (GitHub Actions only)
 #
-# Real: the stack installed by install_cloud_demo.sh (PostgreSQL 17 with 0001-0017, API, frontend,
+# Real: the stack installed by install_cloud_demo.sh (PostgreSQL 17 with 0001-0018, API, frontend,
 # edge), deploy/cloud/backup.sh, deploy/cloud/restore-verify.sh with a temporary PostgreSQL 17 and
 # the unchanged scripts/v14_6b2_restore_verify.sh. Failures are real too: a docker wrapper that
 # makes pg_dump / pg_dumpall exit non-zero, a 64 KiB tmpfs (no space, real ENOSPC), a damaged dump,
@@ -89,7 +89,7 @@ evidence_field() { python3 -I -c 'import json, sys; print(json.load(open(sys.arg
 PRODUCTION="$(production)"
 echo "production snapshot taken: $(wc -l <<<"$PRODUCTION") lines"
 expect "migrations of the installed stack" \
-    "0001,0002,0002-ml-foundation,0003-risk-response,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017" \
+    "0001,0002,0002-ml-foundation,0003-risk-response,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018" \
     "$(live_sql <<<"SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations")"
 
 # ------------------------------------------------------------------ docker wrapper (argv log, failure injection)
