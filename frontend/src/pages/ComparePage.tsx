@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useBusinessServices, useComparison, useComponents, useExportComparison, useRisks, useRun, useRunResult, useRuns } from '../api/queries';
 import { useLabels } from '../api/useLabels';
@@ -74,18 +74,26 @@ export function ComparePage() {
   const [freqMode, setFreqMode] = useState<'default' | 'risk' | 'manual'>('default');
   const [riskId, setRiskId] = useState('');
   const [manualFreq, setManualFreq] = useState('');
+  const [appliedFreq, setAppliedFreq] = useState(''); // применяется по blur / Enter — не на каждое нажатие
   const manual = parseFrequencyInput(manualFreq);
   const manualInvalid = freqMode === 'manual' && !manual.ok;
-  const extra = freqMode === 'risk' && riskId ? { risk_id: riskId } : freqMode === 'manual' && manual.ok && manual.value ? { annual_frequency: manual.value } : {};
+  const applyManual = () => setAppliedFreq(manual.ok && manual.value ? manual.value : '');
+  const extra = freqMode === 'risk' && riskId ? { risk_id: riskId } : freqMode === 'manual' && appliedFreq ? { annual_frequency: appliedFreq } : {};
+  const hasExtra = 'risk_id' in extra || 'annual_frequency' in extra;
   const canListRisks = can('GET /api/v1/risks');
   const risksQ = useRisks(canListRisks);
-  const server = useComparison(baselineId, treatedId, extra);
-  // названия активов и бизнес-сервисов — из модели сравниваемых запусков (как на карточке запуска)
+  // основное сравнение не зависит от выбора частоты; экономика мер — отдельный запрос с risk_id / annual_frequency
+  const server = useComparison(baselineId, treatedId);
+  const econ = useComparison(baselineId, treatedId, extra);
+  const econFailed = hasExtra && !!econ.error;
+  const econFinancial = econFailed ? undefined : ((econ.data ?? server.data) as { financial?: ComparisonFinancial | null } | undefined)?.financial;  // названия активов и бизнес-сервисов — из модели сравниваемых запусков (как на карточке запуска)
   const modelId = bRun.data?.model_id ?? tRun.data?.model_id ?? '';
   const comps = useComponents(modelId);
   const svcs = useBusinessServices(modelId);
-  const exporter = useExportComparison({ baseline_run_id: baselineId, treated_run_id: treatedId, ...extra });
-  const modelRisks = (risksQ.data?.items ?? []).filter((x) => !x.model_id || x.model_id === modelId);
+  const exporter = useExportComparison({ baseline_run_id: baselineId, treated_run_id: treatedId, ...(econFailed ? {} : extra) });
+  const modelRisks = (risksQ.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId);
+  // выбранный риск относится к модели прежней пары запусков — при смене пары или модели сбрасываем
+  useEffect(() => { setRiskId(''); }, [baselineId, treatedId, modelId]);
 
   const view = useMemo(() => {
     if (!bRun.data || !tRun.data) return null;
@@ -153,10 +161,13 @@ export function ComparePage() {
           )}
           {freqMode === 'manual' && (
             <Field label={t('fin.cmpFreqValue')} htmlFor="freq-manual" error={manualInvalid ? t('fin.errFrequency') : undefined}>
-              <input id="freq-manual" inputMode="decimal" value={manualFreq} onChange={(e) => setManualFreq(e.target.value)} aria-invalid={manualInvalid} />
+              <input id="freq-manual" inputMode="decimal" value={manualFreq} onChange={(e) => setManualFreq(e.target.value)} onBlur={applyManual} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManual(); } }} aria-invalid={manualInvalid} />
             </Field>
           )}
         </div>
+        {hasExtra && econ.error && (
+          <div data-testid="freq-error"><ErrorPanel error={econ.error} compact onRetry={() => econ.refetch()} /></div>
+        )}
       </Card>
 
       {!both && <Notice tone="info">{t('sim.cpPickTwo')}</Notice>}
@@ -187,7 +198,7 @@ export function ComparePage() {
             </>
           )}
 
-          {server.data && <ComparisonEconomics financial={(server.data as { financial?: ComparisonFinancial | null }).financial} />}
+          {server.data && !econFailed && !econ.isLoading && <ComparisonEconomics financial={econFinancial} />}
 
           {view.items && (
             <div className="grid-2">

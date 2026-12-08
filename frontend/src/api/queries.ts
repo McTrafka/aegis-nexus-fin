@@ -337,6 +337,8 @@ export function useComparison(baselineId: string, treatedId: string, extra: { ri
     enabled: !!baselineId && !!treatedId && baselineId !== treatedId,
     retry: 0,
     staleTime: 60_000,
+    // при смене только частоты прежний ответ остаётся на экране (без спиннера); для другой пары запусков — нет
+    placeholderData: (prev, prevQuery) => (prevQuery && prevQuery.queryKey[1] === baselineId && prevQuery.queryKey[2] === treatedId ? prev : undefined),
   });
 }
 
