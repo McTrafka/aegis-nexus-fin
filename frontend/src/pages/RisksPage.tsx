@@ -1,24 +1,41 @@
+import { useState } from 'react';
 import type { RiskRead } from '../api/types';
+import { useAuth } from '../auth/AuthProvider';
+import { AssessmentForm } from '../components/AssessmentForm';
+import { formatKztCompact, formatKzt } from '../lib/finance';
 import { useRiskDashboard, useRisks } from '../api/queries';
 import { section } from '../navigation';
 import { Kpi } from '../components/blocks';
 import { DataTable, type Column } from '../components/DataTable';
 import { ErrorPanel } from '../components/ErrorPanel';
-import { Card, PageHeader, StatusBadge } from '../components/ui';
+import { Card, Modal, PageHeader, StatusBadge } from '../components/ui';
 import { MlSection } from './MlPage';
 import { label, RISK_CATEGORY_LABEL } from '../lib/labels';
 import { bandBreakdown } from '../lib/overview';
 import { t } from '../i18n/core';
 import { localizeData } from '../i18n/demoData';
 
-export const columns = (): Column<RiskRead>[] => [
+export const columns = (onAssess?: (r: RiskRead) => void): Column<RiskRead>[] => [
   { key: 'code', header: t('infra.rgColCode'), render: (r) => <span className="mono nowrap" data-testid="risk-code">{r.code}</span> },
   { key: 'title', header: t('infra.rgColRisk'), render: (r) => localizeData(r.title) },
   { key: 'category', header: t('infra.rgColCategory'), render: (r) => label(RISK_CATEGORY_LABEL, r.category) },
   { key: 'inherent', header: t('infra.rpBefore'), render: (r) => r.latest_inherent_score === null ? '—' : <><strong>{r.latest_inherent_score}</strong> <StatusBadge status={r.latest_inherent_band} /></> },
   { key: 'residual', header: t('infra.rpAfter'), render: (r) => r.latest_residual_score === null ? '—' : <><strong>{r.latest_residual_score}</strong> <StatusBadge status={r.latest_residual_band} /></> },
+  {
+    key: 'ale',
+    header: t('fin.colAle'),
+    align: 'right',
+    render: (r) => (
+      <span className="nowrap" data-testid="risk-ale-cell" title={r.financial?.ale_kzt ? t('fin.aleTitle', { v: formatKzt(r.financial.ale_kzt) }) : undefined}>
+        {formatKztCompact(r.financial?.ale_kzt)}
+      </span>
+    ),
+  },
   { key: 'status', header: t('infra.mpStatus'), render: (r) => <StatusBadge status={r.status} /> },
   { key: 'actions', header: t('infra.rgColActions'), render: (r) => `${r.open_action_count} / ${r.action_count}` },
+  ...(onAssess
+    ? [{ key: 'assess', header: '', render: (r: RiskRead) => <button type="button" className="btn btn--sm" onClick={() => onAssess(r)}>{t('fin.assessBtn')}</button> }]
+    : []),
 ];
 
 /** Подразделы «Риски и реагирование» — из общей навигации (src/navigation.ts). */
@@ -27,6 +44,9 @@ export const RISK_NAV = section('risks').items ?? [];
 export function RisksPage() {
   const dashboard = useRiskDashboard();
   const risks = useRisks();
+  const { can } = useAuth();
+  const [assessing, setAssessing] = useState<RiskRead | null>(null);
+  const canAssess = (r: RiskRead) => can('POST /api/v1/risks/{risk_id}/assessments') && !!r.id;
   const landscape = dashboard.data ? bandBreakdown(dashboard.data) : [];
   const critical = dashboard.data?.by_band.critical ?? 0;
 
@@ -45,7 +65,7 @@ export function RisksPage() {
 
       <Card title={t('infra.rgRegisterTitle')}>
         <DataTable
-          columns={columns()}
+          columns={columns(can('POST /api/v1/risks/{risk_id}/assessments') ? setAssessing : undefined)}
           rows={risks.data?.items}
           rowKey={(r) => r.id}
           loading={risks.isLoading}
@@ -79,6 +99,10 @@ export function RisksPage() {
           <p className="muted">{t('infra.rgPlanCounts', { open: dashboard.data?.open_actions ?? '—', overdue: dashboard.data?.overdue_actions ?? '—' })}</p>
         </Card>
       </div>
+
+      <Modal open={!!assessing && canAssess(assessing)} title={assessing ? t('fin.assessTitle', { code: assessing.code }) : ''} onClose={() => setAssessing(null)}>
+        {assessing && <AssessmentForm key={assessing.id} riskId={assessing.id} onDone={() => setAssessing(null)} />}
+      </Modal>
 
       <MlSection />
     </>

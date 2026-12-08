@@ -250,7 +250,77 @@ export interface MockOptions {
   runModelId?: typeof M | typeof M2;
   /** Результат baseline с четырьмя значениями final_state для проверки подписей. */
   runResultWithRecovering?: boolean;
+  /** FIN-1.0 (0.23.0): финансовый блок в результатах, ALE у рисков, экономика сравнения. */
+  financial?: boolean;
+  /** PUT финансовых параметров отвечает 409 (параллельная правка). */
+  finConflict?: boolean;
+  /** Модель M в статусе archived. */
+  modelArchived?: boolean;
+  /** Сравнение с risk_id отвечает 409 comparison.risk_not_assessed (у риска нет оценки). */
+  riskNotAssessed?: boolean;
 }
+
+// ---------- FIN-1.0 фикстуры (проверены по схемам OpenAPI 0.23.0) ----------
+const FIN_S1 = '45454545-4545-4545-8545-454545454501';
+const FIN_S2 = '45454545-4545-4545-8545-454545454502';
+/** Тело PUT как ответ сервера: без expected_row_version, суммы нормализованы до 2 знаков. */
+const finBody = (b: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'expected_row_version').map(([k, v]) => [k, typeof v === 'string' && k.endsWith('_kzt') ? Number(v).toFixed(2) : v]));
+const finParams = (id: string, filled: boolean) => ({
+  service_id: id, revenue_loss_per_hour_kzt: filled ? '1500000.00' : null, data_loss_cost_per_hour_kzt: null,
+  incident_fixed_cost_kzt: filled ? '2000000.00' : null, rto_breach_penalty_kzt: filled ? '5000000.00' : null, is_synthetic: filled, row_version: filled ? 3 : null,
+});
+const finNoParamsService = (id: string) => ({
+  service_id: id, status: 'no_parameters', affected: true, downtime_minutes: '120', downtime_hours: '2.0000', unrecovered_to_horizon: false, rto_target_minutes: 240, rto_breached: false,
+  revenue_loss_kzt: null, rto_breach_penalty_kzt: null, incident_fixed_cost_kzt: null, loss_kzt: null,
+  missing_parameters: ['revenue_loss_per_hour_kzt', 'incident_fixed_cost_kzt', 'rto_breach_penalty_kzt'], data_loss: 'not_calculated', monte_carlo: null,
+});
+const finDeterministic = () => fx('SimulationFinancial', {
+  method_version: 'FIN-1.0', currency: 'KZT', mode: 'deterministic', is_synthetic: true,
+  params_snapshot: { services: [finParams(FIN_S1, true), finParams(FIN_S2, false)], control_set: null },
+  services: [
+    { service_id: FIN_S1, status: 'calculated', affected: true, downtime_minutes: '90', downtime_hours: '1.5000', unrecovered_to_horizon: true, rto_target_minutes: 60, rto_breached: true,
+      revenue_loss_kzt: '2250000.00', rto_breach_penalty_kzt: '5000000.00', incident_fixed_cost_kzt: '2000000.00', loss_kzt: '9250000.00', missing_parameters: [], data_loss: 'not_calculated', monte_carlo: null },
+    finNoParamsService(FIN_S2),
+  ],
+  total: { loss_kzt: '9250000.00', mean_kzt: null, p50_kzt: null, p90_kzt: null, p95_kzt: null, services_calculated: 1, services_without_parameters: 1, complete: false },
+  notes: ['data_loss_not_calculated', 'deterministic_conditional', 'service_without_parameters', 'synthetic_parameters', 'unrecovered_to_horizon'],
+});
+const finMonteCarlo = () => fx('SimulationFinancial', {
+  method_version: 'FIN-1.0', currency: 'KZT', mode: 'monte_carlo', is_synthetic: true,
+  params_snapshot: { services: [finParams(FIN_S1, true), finParams(FIN_S2, false)], control_set: { control_set_id: CS, implementation_cost_kzt: '12000000.00', annual_maintenance_kzt: '3000000.00', is_synthetic: true, row_version: 1 } },
+  services: [
+    { service_id: FIN_S1, status: 'calculated', affected: null, downtime_minutes: null, downtime_hours: null, unrecovered_to_horizon: null, rto_target_minutes: 60, rto_breached: null,
+      revenue_loss_kzt: null, rto_breach_penalty_kzt: null, incident_fixed_cost_kzt: null, loss_kzt: '4000000.00', missing_parameters: [], data_loss: 'not_calculated',
+      monte_carlo: { mean_kzt: '4000000.00', p50_kzt: '3500000.00', p90_kzt: '7000000.00', p95_kzt: '8000000.00', affected_share: '0.400000', unrecovered_share: '0.050000', rto_breach_share: '0.250000' } },
+    { ...finNoParamsService(FIN_S2), affected: null, downtime_minutes: null, downtime_hours: null, rto_breached: null, monte_carlo: { mean_kzt: null, p50_kzt: null, p90_kzt: null, p95_kzt: null, affected_share: '0.400000', unrecovered_share: '0.000000', rto_breach_share: '0.000000' } },
+  ],
+  total: { loss_kzt: '4000000.00', mean_kzt: '4000000.00', p50_kzt: '3500000.00', p90_kzt: '7000000.00', p95_kzt: '8000000.00', services_calculated: 1, services_without_parameters: 1, complete: false },
+  notes: ['data_loss_not_calculated', 'service_without_parameters', 'synthetic_parameters', 'unrecovered_to_horizon'],
+});
+const riskFinancial = (n: number) => fx('RiskFinancial', n === 1
+  ? { method_version: 'FIN-1.0', currency: 'KZT', single_loss_kzt: '9250000.00', annual_frequency: '1', annual_frequency_source: 'likelihood_scale', ale_kzt: '9250000.00',
+      residual_annual_frequency: null, residual_annual_frequency_source: null, residual_ale_kzt: null, ale_reduction_kzt: null, notes: ['frequency_from_likelihood_scale', 'residual_uses_inherent_loss'] }
+  : { method_version: 'FIN-1.0', currency: 'KZT', single_loss_kzt: '9250000.00', annual_frequency: '0.3', annual_frequency_source: 'assessment', ale_kzt: '2775000.00',
+      residual_annual_frequency: '0.1', residual_annual_frequency_source: 'assessment', residual_ale_kzt: '925000.00', ale_reduction_kzt: '1850000.00', notes: ['residual_uses_inherent_loss'] });
+const comparisonFinancial = (b: { risk_id?: string; annual_frequency?: string }) => {
+  const f = b.annual_frequency ? Number(b.annual_frequency) : b.risk_id ? 3 : 1;
+  const source = b.annual_frequency ? 'request' : b.risk_id ? 'risk_likelihood_scale' : 'assumed_one_per_year';
+  const reduction = f * 5250000;
+  const cost = 15000000;
+  const net = reduction - 3000000;
+  const pays = net > 0;
+  const m = (v: number) => v.toFixed(2);
+  return fx('ComparisonFinancial', {
+    method_version: 'FIN-1.0', currency: 'KZT', annual_frequency: String(f), annual_frequency_source: source, risk_id: b.risk_id ?? null,
+    baseline_loss_kzt: '9250000.00', treated_loss_kzt: '4000000.00', loss_reduction_kzt: '5250000.00',
+    baseline_ale_kzt: m(f * 9250000), treated_ale_kzt: m(f * 4000000), ale_reduction_kzt: m(reduction),
+    implementation_cost_kzt: '12000000.00', annual_maintenance_kzt: '3000000.00', first_year_cost_kzt: '15000000.00',
+    rosi: ((reduction - cost) / cost).toFixed(4), rosi_percent: (((reduction - cost) / cost) * 100).toFixed(2),
+    payback_years: pays ? (12000000 / net).toFixed(2) : null, pays_back: pays,
+    notes: [...(b.risk_id || b.annual_frequency ? [] : ['frequency_assumed_one_per_year']), ...(pays ? [] : ['not_paying_back'])],
+  });
+};
 
 export async function mockApi(pg: Page, opts: MockOptions = {}) {
   // V14.6a.1: версия датасета сценариев, утверждённая без target (как на сервере до перепрофилирования).
@@ -259,6 +329,9 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
   let loggedIn = !!opts.loggedIn;
   let me: MockUser = opts.as ?? 'a.kim';
   let mlStatus: 'draft' | 'published' = 'draft';
+  const finPuts: Array<{ service: string; body: Record<string, unknown> }> = [];
+  const assessBodies: Array<Record<string, unknown>> = [];
+  const comparisonBodies: Array<Record<string, unknown>> = [];
   // внешний датасет (V14): состояние меняется по мере действий пользователя
   const ready = opts.dataset === 'ready';
   let extJob: 'none' | 'running' | 'completed' = ready ? 'completed' : 'none';
@@ -410,7 +483,40 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
     if (p === '/api-contract') return json(route, fx('ApiContractResponse', { version: '1.0', status: 'frozen', openapi_url: '/api/openapi.json' }));
     if (p === '/simulation-capabilities') return json(route, { modes: ['deterministic', 'monte_carlo'], max_iterations: 5000, max_steps: 100 });
     if (p === '/version') return json(route, fx('VersionResponse', { name: 'aegis', version: '0.16.2-working', document_status: 'working', environment: 'test', checked_at: T0 }));
-    const riskItems = (opts.risksEmpty ? [] : risks).map((r) => (opts.longTitles && r.id === RID(2) ? { ...r, title: opts.longTitles } : r));
+    const riskItems = (opts.risksEmpty ? [] : risks)
+    .map((r) => (opts.longTitles && r.id === RID(2) ? { ...r, title: opts.longTitles } : r))
+    .map((r) => (opts.financial && (r.id === RID(1) || r.id === RID(2)) ? { ...r, financial: riskFinancial(r.id === RID(1) ? 1 : 2) } : r));
+  // --- FIN-1.0 (0.23.0): параметры сервисов и наборов мер, оценка риска ---
+  const finRows = [FIN_S1, FIN_S2].map((id, i) => fx('BusinessServiceFinancialsRead', {
+    service_id: id, external_key: i ? 'svc-mail' : 'svc-erp', name: i ? 'Корпоративная почта' : 'Учёт и расчёты (ERP)', rto_target_minutes: i ? 240 : 60, currency: 'KZT',
+    revenue_loss_per_hour_kzt: i ? null : '1500000.00', data_loss_cost_per_hour_kzt: null, incident_fixed_cost_kzt: i ? null : '2000000.00', rto_breach_penalty_kzt: i ? null : '5000000.00',
+    is_synthetic: !i, row_version: i ? null : 3, updated_by: i ? null : U, updated_at: i ? null : T0,
+  }));
+  if (p === `/models/${M}/business-services/financials` && m === 'GET') return json(route, fx('BusinessServiceFinancialsPage', { items: finRows, total: finRows.length }));
+  const finPut = new RegExp(`^/models/${M}/business-services/([0-9a-f-]+)/financials$`).exec(p);
+  if (finPut && m === 'PUT') {
+    finPuts.push({ service: finPut[1], body });
+    if (opts.finConflict) return json(route, { status: 409, title: 'Conflict', code: 'financials.row_version_conflict', detail: 'row_version mismatch', correlation_id: 'corr-fin-409' }, 409);
+    const base = finRows.find((x) => x.service_id === finPut[1]);
+    if (!base) return json(route, { status: 404, title: 'Not Found' }, 404);
+    return json(route, fx('BusinessServiceFinancialsRead', { ...base, ...finBody(body), row_version: (body.expected_row_version ?? 0) + 1, updated_by: U, updated_at: T0 }));
+  }
+  const csFin = { control_set_id: CS, model_id: M, currency: 'KZT', implementation_cost_kzt: '12000000.00', annual_maintenance_kzt: '3000000.00', is_synthetic: true, row_version: 1, updated_by: U, updated_at: T0 };
+  if (p === `/control-sets/${CS}/financials` && m === 'GET') return json(route, fx('ControlSetFinancialsRead', csFin));
+  if (p === `/control-sets/${CS}/financials` && m === 'PUT') {
+    finPuts.push({ service: `control-set:${CS}`, body });
+    if (opts.finConflict) return json(route, { status: 409, title: 'Conflict', code: 'financials.row_version_conflict', detail: 'row_version mismatch' }, 409);
+    return json(route, fx('ControlSetFinancialsRead', { ...csFin, ...finBody(body), row_version: (body.expected_row_version ?? 0) + 1 }));
+  }
+  const assessPost = /^\/risks\/([0-9a-f-]+)\/assessments$/.exec(p);
+  if (assessPost && m === 'POST') {
+    assessBodies.push(body);
+    return json(route, fx('AssessmentRead', {
+      id: AID(90), risk_id: assessPost[1], method_version: '1.0', likelihood: body.likelihood, impact: body.impact, inherent_score: body.likelihood * body.impact, inherent_band: 'high',
+      residual_likelihood: body.residual_likelihood ?? null, residual_impact: body.residual_impact ?? null, residual_score: null, residual_band: null, rationale: body.rationale ?? null,
+      annual_frequency: body.annual_frequency ?? null, residual_annual_frequency: body.residual_annual_frequency ?? null, checksum: 'a'.repeat(8), assessed_by: U, assessed_at: T0,
+    }), 201);
+  }
     if (p === '/risks' && m === 'GET') return json(route, fx('RiskPage', { ...page('RiskPage', riskItems), total: opts.risksTotal ?? riskItems.length }));
     const riskPath = /^\/risks\/([0-9a-f-]+)(\/assessments|\/actions)?$/.exec(p);
     if (riskPath && m === 'GET') {
@@ -424,7 +530,7 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
     }
     if (p === '/risk-dashboard') return json(route, riskDashboard);
     if (p === '/models') return json(route, page('aegis_nexus__routers__infrastructure__ModelPage', [model, model2]));
-    if (p === `/models/${M}`) return json(route, model, 200, { ETag: '"m-v3"' });
+    if (p === `/models/${M}`) return json(route, opts.modelArchived ? { ...model, status: 'archived' } : model, 200, { ETag: '"m-v3"' });
     // M2 на проверке (validating): как backend — модель читают роли с draft_model:read, состав — с infrastructure_draft:manage
     const roles: readonly string[] = USERS[me].roles;
     const draftRead = roles.some((r) => r === 'Admin' || r === 'Modeler' || r === 'Analyst');
@@ -526,11 +632,15 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
     }
     if (p === `/simulation-runs/${NEW_RUN}/result`) return json(route, result(70));
     for (const r of runs) if (p === `/simulation-runs/${r.id}`) return json(route, runResponse(r));
-    if (p === `/simulation-runs/${B}/result`) return json(route, result(80, opts.runResultWithRecovering));
-    if (p === `/simulation-runs/${T}/result`) return json(route, result(60));
+    if (p === `/simulation-runs/${B}/result`) return json(route, { ...result(80, opts.runResultWithRecovering), ...(opts.financial ? { financial: finDeterministic() } : {}) });
+    if (p === `/simulation-runs/${T}/result`) return json(route, { ...result(60), ...(opts.financial ? { financial: finMonteCarlo() } : {}) });
     if (p.endsWith('/cascade-trace')) return json(route, trace);
     if (p === `/simulation-runs/${B}/export`) return route.fulfill({ status: 200, contentType: 'text/csv', body: 'a,b\r\n1,2\r\n', headers: { 'Content-Disposition': `attachment; filename="run-${B}.csv"` } });
-    if (p === '/simulation-comparisons') return json(route, { baseline_impact_score: 80, treated_impact_score: 60, absolute_reduction: 20, relative_reduction_percent: 25, paired: true });
+    if (p === '/simulation-comparisons') {
+      comparisonBodies.push(body);
+      if (opts.riskNotAssessed && body.risk_id) return json(route, { status: 409, title: 'Conflict', code: 'comparison.risk_not_assessed', detail: 'The risk has no assessment' }, 409);
+      return json(route, { baseline_impact_score: 80, treated_impact_score: 60, absolute_reduction: 20, relative_reduction_percent: 25, paired: true, ...(opts.financial ? { financial: comparisonFinancial(body) } : {}) });
+    }
     if (p === '/simulation-comparisons/export') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'Content-Disposition': 'attachment; filename="comparison.json"' } });
     // --- external datasets (V14) ---
     if (p === '/ml/external-datasets/uploads' && m === 'POST') { extUploaded = true; return json(route, extAsset(), 201); }
@@ -731,5 +841,5 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
   });
   /** Сменить текущего пользователя (/auth/me); затем перезагрузить страницу. */
   const as = (u: MockUser) => { me = u; };
-  return { violations, seen, as, runBodies, llmAccepted, newRunPolls: () => newRunPolls };
+  return { violations, seen, as, runBodies, finPuts, assessBodies, comparisonBodies, llmAccepted, newRunPolls: () => newRunPolls };
 }

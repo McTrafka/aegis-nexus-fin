@@ -10,6 +10,7 @@ import { useLabels } from '../api/useLabels';
 import type { ControlEffectCreate, ControlSetRead, ProtectiveControlRead } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { DataTable, type Column } from '../components/DataTable';
+import { ControlSetFinancialsCard } from '../components/FinancialParams';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { Icon } from '../components/Icon';
 import { Card, Checksum, DateTime, Field, Id, Modal, Notice, PageHeader, Spinner, StatusBadge } from '../components/ui';
@@ -244,6 +245,8 @@ export function ControlsPage() {
       <Card title={t('sim.cnPublishedSets')}>
         <DataTable columns={setCols} rows={q.data?.items} rowKey={(x) => x.id} loading={q.isFetching} error={q.error} onRetry={() => q.refetch()} empty={t('sim.cnNoSets')} />
       </Card>
+
+      <ControlSetFinancialsCard sets={(q.data?.items ?? []).map((x) => ({ id: x.id, name: x.name }))} />
 
       <Modal open={dialog === 'control'} title={t('sim.cnNewMeasureModal')} onClose={() => setDialog(null)}>
         <ControlEditor

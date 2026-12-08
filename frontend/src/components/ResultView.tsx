@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { FinancialPanel } from './FinancialPanel';
+import type { SimulationFinancial } from '../lib/finance';
 import type { CascadeStep, ComponentState, NormalizedResult, ServiceImpact } from '../lib/result';
 import { flatten } from '../lib/csv';
 import { formatDataLoss, formatDuration, formatMinutes, formatNumber, formatPercent, formatRecovery, shortId } from '../lib/format';
@@ -45,6 +47,8 @@ export function ResultView({
   cascade,
   exportSlot,
   serviceNames,
+  financial,
+  showFinancial = false,
 }: {
   result: NormalizedResult;
   isTreated: boolean;
@@ -53,7 +57,12 @@ export function ResultView({
   exportSlot?: ReactNode;
   /** Названия бизнес-сервисов модели (id → name); без них UUID заменяется общей подписью. */
   serviceNames?: ReadonlyMap<string, string>;
+  /** Блок `financial` документа результата (FIN-1.0); null — результат рассчитан до финансового модуля. */
+  financial?: SimulationFinancial | null;
+  /** Показывать вкладки «Результат» | «Финансы» (страница запуска). */
+  showFinancial?: boolean;
 }) {
+  const [tab, setTab] = useState<'result' | 'finance'>('result');
   const r = result;
   const steps = cascade && cascade.length ? cascade : r.cascade;
   const deterministic = isDeterministic(r);
@@ -72,6 +81,17 @@ export function ResultView({
         <div className="result-head__actions">{exportSlot}</div>
       </div>
 
+      {showFinancial && (
+        <div className="tabs" role="tablist" aria-label={t('fin.tabsAria')}>
+          <button type="button" role="tab" id="result-tab-result" aria-controls="result-panel-result" aria-selected={tab === 'result'} className={`tab ${tab === 'result' ? 'tab--active' : ''}`} onClick={() => setTab('result')}>{t('fin.tabResult')}</button>
+          <button type="button" role="tab" id="result-tab-finance" aria-controls="result-panel-finance" aria-selected={tab === 'finance'} className={`tab ${tab === 'finance' ? 'tab--active' : ''}`} onClick={() => setTab('finance')}>{t('fin.tabFinance')}</button>
+        </div>
+      )}
+
+      {showFinancial && tab === 'finance' ? (
+        <div role="tabpanel" id="result-panel-finance" aria-labelledby="result-tab-finance"><FinancialPanel financial={financial} serviceNames={serviceNames} /></div>
+      ) : (
+      <div {...(showFinancial ? { role: 'tabpanel', id: 'result-panel-result', 'aria-labelledby': 'result-tab-result' } : {})}>
       {deterministic && (
         <div data-testid="deterministic-semantics"><Notice tone="info"><strong>{deterministicTitle()}.</strong> {deterministicNote()}</Notice></div>
       )}
@@ -150,6 +170,8 @@ export function ResultView({
           />
         </Card>
       </div>
+      </div>
+      )}
     </>
   );
 }
