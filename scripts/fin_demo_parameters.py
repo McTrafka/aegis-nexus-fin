@@ -301,11 +301,25 @@ def positive_int(cfg: dict, key: str, default: int) -> int:
     return value
 
 
+def monte_carlo_iterations(requested: int | None, limit: Any) -> int:
+    """Итерации Монте-Карло: не больше предела опубликованного набора (иначе сервер ответит 422
+    simulation.iteration_limit_exceeded уже после записи параметров и детерминированных запусков).
+    null в файле данных — ровно предел набора."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise DemoError("у набора параметров Монте-Карло не указан предел итераций (monte_carlo_iterations)")
+    if requested is None:
+        return limit
+    if requested > limit:
+        raise DemoError(f"demo_runs.monte_carlo_iterations = {requested} больше предела набора параметров "
+                        f"Монте-Карло ({limit}); укажите не больше {limit} или null (= предел набора)")
+    return requested
+
+
 def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip_monte_carlo: bool = False) -> dict:
     """Все проверки шага 2 до первой записи: сценарий, наборы параметров, seed, итерации, набор мер."""
     cfg = data.get("demo_runs") or {}
     seed = positive_int(cfg, "master_seed", 20261211)
-    iterations = positive_int(cfg, "monte_carlo_iterations", 1000)
+    iterations = None if cfg.get("monte_carlo_iterations") is None else positive_int(cfg, "monte_carlo_iterations", 0)
     names = [c["name"] for c in control_sets_of(data)]
     set_name = cfg.get("control_set_name") or names[0]
     if set_name not in names:
@@ -329,9 +343,11 @@ def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip
     if skip_monte_carlo:
         print("Монте-Карло: пропущен (--skip-monte-carlo)")
     else:
-        monte_carlo_id = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
-                                          name=cfg.get("monte_carlo_parameter_set_name"),
-                                          what="Параметры (Монте-Карло)")["id"]
+        monte_carlo = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
+                                       name=cfg.get("monte_carlo_parameter_set_name"),
+                                       what="Параметры (Монте-Карло)")
+        monte_carlo_id = monte_carlo["id"]
+        iterations = monte_carlo_iterations(iterations, monte_carlo.get("monte_carlo_iterations"))
     return {"scenario_version_id": scenario_version_id, "deterministic_id": deterministic["id"],
             "monte_carlo_id": monte_carlo_id, "seed": seed, "iterations": iterations,
             "control_set_name": set_name}
