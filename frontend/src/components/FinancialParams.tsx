@@ -2,6 +2,7 @@
 // Сохранение по строке; expected_row_version защищает от одновременной правки (409).
 
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useControlSetFinancials, useSaveControlSetFinancials, useSaveServiceFinancials, useServiceFinancials } from '../api/queries';
 import { isApiError } from '../api/problem';
 import { useAuth } from '../auth/AuthProvider';
@@ -16,13 +17,13 @@ import { ErrorPanel } from './ErrorPanel';
 import { useToast } from './Toast';
 import { Card, EmptyState, Notice, Spinner } from './ui';
 
-type Err = 'invalid' | 'conflict' | null;
+type Err = 'invalid' | null;
 
 function AmountInput({ id, label, value, onChange, disabled, invalid }: { id: string; label: string; value: string; onChange: (v: string) => void; disabled: boolean; invalid: boolean }) {
   return (
     <input
       id={id}
-      style={{ width: 140, minWidth: 110 }}
+      className="input-amount"
       aria-label={label}
       aria-invalid={invalid}
       inputMode="decimal"
@@ -37,7 +38,7 @@ function AmountInput({ id, label, value, onChange, disabled, invalid }: { id: st
 
 // ---------- сервисы модели ----------
 
-function ServiceRow({ row, modelId, editable }: { row: ServiceFinancialsRead; modelId: string; editable: boolean }) {
+function ServiceRow({ row, modelId, editable, onConflict }: { row: ServiceFinancialsRead; modelId: string; editable: boolean; onConflict: () => void }) {
   const save = useSaveServiceFinancials(modelId);
   const toast = useToast();
   const [vals, setVals] = useState({
@@ -75,7 +76,7 @@ function ServiceRow({ row, modelId, editable }: { row: ServiceFinancialsRead; mo
       },
       {
         onSuccess: () => toast(t('fin.paramsSaved')),
-        onError: (e) => (isApiError(e) && e.status === 409 ? setErr('conflict') : setApiErr(e)),
+        onError: (e) => (isApiError(e) && e.status === 409 ? onConflict() : setApiErr(e)),
       },
     );
   };
@@ -83,7 +84,7 @@ function ServiceRow({ row, modelId, editable }: { row: ServiceFinancialsRead; mo
   const id = `svc-${row.service_id}`;
   return (
     <tr data-testid="svc-fin-row">
-      <th scope="row"><span title={row.service_id}>{localizeData(row.name)}</span></th>
+      <th scope="row">{localizeData(row.name)}</th>
       <td><AmountInput id={`${id}-rev`} label={t('fin.paramRevenuePerHour')} value={vals.revenue} onChange={set('revenue')} disabled={!editable} invalid={bad(vals.revenue)} /></td>
       <td><AmountInput id={`${id}-dl`} label={t('fin.paramDataLossPerHour')} value={vals.dataLoss} onChange={set('dataLoss')} disabled={!editable} invalid={bad(vals.dataLoss)} /></td>
       <td><AmountInput id={`${id}-fix`} label={t('fin.paramIncidentFixed')} value={vals.fixed} onChange={set('fixed')} disabled={!editable} invalid={bad(vals.fixed)} /></td>
@@ -96,18 +97,19 @@ function ServiceRow({ row, modelId, editable }: { row: ServiceFinancialsRead; mo
       <td>
         {editable && <button type="button" className="btn btn--sm" disabled={save.isPending} onClick={submit}>{t('fin.save')}</button>}
         {err === 'invalid' && <div className="field__error" role="alert">{t('fin.errAmount')}</div>}
-        {err === 'conflict' && <ConflictNotice />}
         {apiErr != null && <ErrorPanel error={apiErr} compact />}
       </td>
     </tr>
   );
 }
 
-function ConflictNotice({ onRefresh }: { onRefresh?: () => void }) {
+/** Конфликт версий (409): данные уже перечитаны, правки в строке заменены актуальными значениями. */
+function ConflictNotice({ onRefresh }: { onRefresh: () => void }) {
   return (
-    <div className="field__error" role="alert" data-testid="fin-conflict">
-      {t('fin.conflict')}
-      {onRefresh && <> <button type="button" className="btn btn--sm" onClick={onRefresh}>{t('fin.refresh')}</button></>}
+    <div data-testid="fin-conflict">
+      <Notice tone="warn">
+        {t('fin.conflict')} <button type="button" className="btn btn--sm" onClick={onRefresh}>{t('fin.refresh')}</button>
+      </Notice>
     </div>
   );
 }
@@ -116,6 +118,13 @@ function ConflictNotice({ onRefresh }: { onRefresh?: () => void }) {
 export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: string; modelStatus: string }) {
   const { can } = useAuth();
   const q = useServiceFinancials(modelId);
+  const [conflict, setConflict] = useState(false);
+  const [gen, setGen] = useState(0); // новое поколение сбрасывает правки в строках до перечитанных значений
+  const onConflict = () => {
+    setConflict(true);
+    setGen((g) => g + 1);
+    void q.refetch();
+  };
   const archived = modelStatus === 'archived';
   const allowed = can('PUT /api/v1/models/{model_id}/business-services/{service_id}/financials');
   const editable = allowed && !archived;
@@ -128,6 +137,7 @@ export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: strin
       <p className="small muted">{t('fin.svcIntro')}</p>
       {archived && <Notice tone="info">{t('fin.archivedReadonly')}</Notice>}
       {!allowed && !archived && <Notice tone="info">{t('fin.noRightReadonly')}</Notice>}
+      {conflict && <ConflictNotice onRefresh={() => { setConflict(false); setGen((g) => g + 1); void q.refetch(); }} />}
       {q.error && <ErrorPanel error={q.error} onRetry={() => q.refetch()} compact />}
       {q.isLoading ? (
         <Spinner />
@@ -150,7 +160,7 @@ export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: strin
             </thead>
             <tbody>
               {rows.map((r) => (
-                <ServiceRow key={`${r.service_id}-${r.row_version ?? 'new'}`} row={r} modelId={modelId} editable={editable} />
+                <ServiceRow key={`${r.service_id}-${r.row_version ?? 'new'}-${gen}`} row={r} modelId={modelId} editable={editable} onConflict={onConflict} />
               ))}
             </tbody>
           </table>
@@ -163,7 +173,7 @@ export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: strin
 
 // ---------- наборы мер ----------
 
-function ControlSetForm({ setId, name, data, editable }: { setId: string; name: string; data: ControlSetFinancialsRead; editable: boolean }) {
+function ControlSetForm({ setId, name, data, editable, onConflict }: { setId: string; name: string; data: ControlSetFinancialsRead; editable: boolean; onConflict: () => void }) {
   const save = useSaveControlSetFinancials(setId);
   const toast = useToast();
   const [impl, setImpl] = useState(data.implementation_cost_kzt ?? '');
@@ -185,7 +195,7 @@ function ControlSetForm({ setId, name, data, editable }: { setId: string; name: 
       { implementation_cost_kzt: a.value, annual_maintenance_kzt: b.value, is_synthetic: synthetic, expected_row_version: data.row_version },
       {
         onSuccess: () => toast(t('fin.paramsSaved')),
-        onError: (e) => (isApiError(e) && e.status === 409 ? setErr('conflict') : setApiErr(e)),
+        onError: (e) => (isApiError(e) && e.status === 409 ? onConflict() : setApiErr(e)),
       },
     );
   };
@@ -198,18 +208,17 @@ function ControlSetForm({ setId, name, data, editable }: { setId: string; name: 
       <td>
         {editable && <button type="button" className="btn btn--sm" disabled={save.isPending} onClick={submit}>{t('fin.save')}</button>}
         {err === 'invalid' && <div className="field__error" role="alert">{t('fin.errAmount')}</div>}
-        {err === 'conflict' && <ConflictNotice />}
         {apiErr != null && <ErrorPanel error={apiErr} compact />}
       </td>
     </tr>
   );
 }
 
-function ControlSetRow({ setId, name, canRead, editable }: { setId: string; name: string; canRead: boolean; editable: boolean }) {
+function ControlSetRow({ setId, name, canRead, editable, gen, onConflict }: { setId: string; name: string; canRead: boolean; editable: boolean; gen: number; onConflict: () => void }) {
   const q = useControlSetFinancials(setId, canRead);
   if (q.isLoading) return <tr><th scope="row">{localizeData(name)}</th><td colSpan={4}><Spinner inline /></td></tr>;
   if (q.error || !q.data) return <tr><th scope="row">{localizeData(name)}</th><td colSpan={4}><ErrorPanel error={q.error} onRetry={() => q.refetch()} compact /></td></tr>;
-  return <ControlSetForm key={`${setId}-${q.data.row_version ?? 'new'}`} setId={setId} name={name} data={q.data} editable={editable} />;
+  return <ControlSetForm key={`${setId}-${q.data.row_version ?? 'new'}-${gen}`} setId={setId} name={name} data={q.data} editable={editable} onConflict={() => { onConflict(); void q.refetch(); }} />;
 }
 
 /** Внедрение и обслуживание наборов мер, ₸. */
@@ -217,11 +226,23 @@ export function ControlSetFinancialsCard({ sets }: { sets: ReadonlyArray<{ id: s
   const { can } = useAuth();
   const canRead = can('GET /api/v1/control-sets/{control_set_id}/financials');
   const editable = can('PUT /api/v1/control-sets/{control_set_id}/financials');
+  const qc = useQueryClient();
+  const [conflict, setConflict] = useState(false);
+  const [gen, setGen] = useState(0);
   if (!canRead) return null;
   return (
     <Card title={t('fin.csTitle')}>
       <p className="small muted">{t('fin.csIntro')}</p>
       {!editable && <Notice tone="info">{t('fin.noRightReadonly')}</Notice>}
+      {conflict && (
+        <ConflictNotice
+          onRefresh={() => {
+            setConflict(false);
+            setGen((g) => g + 1);
+            void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'control-set' && q.queryKey[2] === 'financials' });
+          }}
+        />
+      )}
       {!sets.length ? (
         <EmptyState>{t('fin.csEmpty')}</EmptyState>
       ) : (
@@ -239,7 +260,7 @@ export function ControlSetFinancialsCard({ sets }: { sets: ReadonlyArray<{ id: s
             </thead>
             <tbody>
               {sets.map((s) => (
-                <ControlSetRow key={s.id} setId={s.id} name={s.name} canRead={canRead} editable={editable} />
+                <ControlSetRow key={s.id} setId={s.id} name={s.name} canRead={canRead} editable={editable} gen={gen} onConflict={() => { setConflict(true); setGen((g) => g + 1); }} />
               ))}
             </tbody>
           </table>
