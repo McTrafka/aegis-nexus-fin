@@ -195,7 +195,7 @@ def exec_(args):
             elif "/api/v1/version" in code:
                 print("0.16.2-working")
             elif "openapi.json" in code:
-                contract = Path(os.environ["FAKE_PROJECT_DIR"]) / "frontend/contract/openapi-0.22.0-working.json"
+                contract = Path(os.environ["FAKE_PROJECT_DIR"]) / "frontend/contract/openapi-0.23.0-working.json"
                 canonical = json.dumps(json.loads(contract.read_text()), sort_keys=True).encode()
                 print("0" * 64 if fails("openapi") else hashlib.sha256(canonical).hexdigest())
             else:
