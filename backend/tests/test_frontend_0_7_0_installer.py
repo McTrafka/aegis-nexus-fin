@@ -37,13 +37,13 @@ NEW_FRONTEND = "aegis-nexus-frontend:0.7.0-working"
 
 
 def published(name: str) -> bytes:
-    """A release file as the 0.7.0 release commit carried it: since install_frontend_0_11_2.sh the
-    working tree is at 0.11.2-working, the 0.7.0 release pinned 0.7.0-working."""
+    """A release file as the 0.7.0 release commit carried it: since install_frontend_0_12_0.sh the
+    working tree is at 0.12.0-working, the 0.7.0 release pinned 0.7.0-working."""
     data = (ROOT / name).read_bytes()
     if name == "frontend/package.json":
-        data = data.replace(b'"version": "0.11.2-working"', b'"version": "0.7.0-working"')
+        data = data.replace(b'"version": "0.12.0-working"', b'"version": "0.7.0-working"')
     if name == "compose.backend.yaml":
-        data = data.replace(b"image: aegis-nexus-frontend:0.11.2-working", b"image: aegis-nexus-frontend:0.7.0-working")
+        data = data.replace(b"image: aegis-nexus-frontend:0.12.0-working", b"image: aegis-nexus-frontend:0.7.0-working")
     return data
 
 # Published installers and READMEs are immutable: sha256 of the published files
@@ -187,14 +187,14 @@ def test_installer_verifies_itself_the_release_line_compose_and_the_baseline() -
 
 
 def test_versions_and_image_tags() -> None:
-    # Since install_frontend_0_11_2.sh the compose tag and package version are 0.11.2-working; the 0.7.0
+    # Since install_frontend_0_12_0.sh the compose tag and package version are 0.12.0-working; the 0.7.0
     # installer itself is published and unchanged (it still targets 0.7.0-working).
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    assert "image: aegis-nexus-frontend:0.11.2-working" in backend
+    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
     assert f"image: {API_IMAGE}" in backend and "AEGIS_APP_VERSION: 0.16.2-working" in backend
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.11.2-working"
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.0-working"
     assert f"image: {NEW_FRONTEND}".encode() in published("compose.backend.yaml")
     # The OpenAPI contract of the frontend is unchanged.
     assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.16.0-working.json", "contract/openapi-0.17.0-working.json", "contract/openapi-0.18.0-working.json", "contract/openapi-0.19.0-working.json", "contract/openapi-0.20.0-working.json", "contract/openapi-0.21.0-working.json", "contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))  # 0.17.0: LLM draft

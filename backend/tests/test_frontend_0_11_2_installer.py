@@ -278,18 +278,23 @@ def code() -> str:
 
 
 def published_as(name: str, version: str) -> bytes:
-    """A file as an earlier release pinned it: the working tree is at 0.11.2-working, the 0.11.1 release
-    pinned 0.11.1-working."""
+    """A file as an earlier release pinned it: since install_frontend_0_12_0.sh the working tree is at 0.12.0-working;
+    the 0.11.2 release pinned 0.11.2-working, the 0.11.1 release 0.11.1-working."""
     data = (ROOT / name).read_bytes()
     if name == "frontend/package.json":
-        return data.replace(b'"version": "0.11.2-working"', f'"version": "{version}"'.encode())
+        return data.replace(b'"version": "0.12.0-working"', f'"version": "{version}"'.encode())
     if name == "compose.backend.yaml":
-        return data.replace(b"image: aegis-nexus-frontend:0.11.2-working", f"image: aegis-nexus-frontend:{version}".encode())
+        return data.replace(b"image: aegis-nexus-frontend:0.12.0-working", f"image: aegis-nexus-frontend:{version}".encode())
     return data
 
 
 def published_0_11_1(name: str) -> bytes:
     return published_as(name, "0.11.1-working")
+
+
+def published_0_11_2(name: str) -> bytes:
+    """A file as the 0.11.2 release pinned it (versions only)."""
+    return published_as(name, "0.11.2-working")
 
 
 # --------------------------------------------------------------------- static
@@ -348,12 +353,15 @@ def test_no_grep_q_at_the_end_of_a_pipeline() -> None:
 
 def test_versions_and_image_tags() -> None:
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    assert f"image: {NEW_FRONTEND}" in backend
+    # Since install_frontend_0_12_0.sh the compose tag and package version are 0.12.0-working; the 0.11.2
+    # installer itself is published and unchanged (it still targets 0.11.2-working).
+    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
+    assert f"image: {NEW_FRONTEND}".encode() in published_0_11_2("compose.backend.yaml")
     assert f"image: {OLD_FRONTEND}".encode() in published_0_11_1("compose.backend.yaml")
     assert f"image: {API_IMAGE}" in backend and "AEGIS_APP_VERSION: 0.16.2-working" in backend
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.11.2-working"
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.0-working"
     # The frontend is built against the contract 0.22.0-working although /api/v1/version still says 0.16.2-working.
     assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))
     assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.22.0-working", "0.23.0-working"))
@@ -665,7 +673,7 @@ def make_server(tmp_path, *, release_overrides: dict[str, bytes] | None = None, 
             continue
         target = repo / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((release_overrides or {}).get(name, (ROOT / name).read_bytes()))
+        target.write_bytes((release_overrides or {}).get(name, published_0_11_2(name)))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "frontend 0.11.2")
     release = git(repo, "rev-parse", "HEAD")
@@ -913,7 +921,7 @@ def test_refuses_a_dirty_worktree(server, dirt) -> None:
      "frontend/package.json in the release commit is not 0.11.2-working"),
     ({"compose.backend.yaml": published_0_11_1("compose.backend.yaml")},
      "does not pin aegis-nexus-frontend:0.11.2-working"),
-    ({"compose.backend.yaml": (ROOT / "compose.backend.yaml").read_bytes().replace(b"image: aegis-nexus-api:0.16.2-working", b"image: aegis-nexus-api:0.16.3-working")},
+    ({"compose.backend.yaml": published_0_11_2("compose.backend.yaml").replace(b"image: aegis-nexus-api:0.16.2-working", b"image: aegis-nexus-api:0.16.3-working")},
      "does not pin aegis-nexus-api:0.16.2-working"),
 ])
 def test_refuses_a_release_with_wrong_versions(tmp_path, override, message) -> None:

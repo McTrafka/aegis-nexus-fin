@@ -18,9 +18,9 @@ def test_release_versions_and_image_tags() -> None:
     services = compose()["services"]
     assert services["api"]["image"] == "aegis-nexus-api:0.16.2-working"
     assert services["api"]["environment"]["AEGIS_APP_VERSION"] == "0.16.2-working"
-    assert services["frontend"]["image"] == "aegis-nexus-frontend:0.11.2-working"
+    assert services["frontend"]["image"] == "aegis-nexus-frontend:0.12.0-working"
     package = (ROOT / "frontend" / "package.json").read_text(encoding="utf-8")
-    assert '"version": "0.11.2-working"' in package
+    assert '"version": "0.12.0-working"' in package
     assert "contract/openapi-0.23.0-working.json" in package
 
 

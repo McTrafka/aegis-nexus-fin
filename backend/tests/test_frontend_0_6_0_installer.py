@@ -52,14 +52,14 @@ def test_installer_parses_and_targets_frontend_0_6_0_on_api_0_16_2() -> None:
 
 
 def test_versions_match_the_installer() -> None:
-    # Since install_frontend_0_11_2.sh the compose tag and package version are 0.11.2-working; the 0.6.0
+    # Since install_frontend_0_12_0.sh the compose tag and package version are 0.12.0-working; the 0.6.0
     # installer itself is published and unchanged (it still targets 0.6.0-working).
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    assert "image: aegis-nexus-frontend:0.11.2-working" in backend
+    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
     assert "image: aegis-nexus-api:0.16.2-working" in backend
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.11.2-working"
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.0-working"
 
 
 def test_only_the_frontend_is_built_and_recreated_nothing_else_is_written() -> None:
@@ -133,8 +133,8 @@ def server(tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         data = (ROOT / name).read_bytes()
         if name == "frontend/package.json":
-            # The working tree is at 0.11.2-working; the 0.6.0 release commit carried 0.6.0-working.
-            data = data.replace(b'"version": "0.11.2-working"', b'"version": "0.6.0-working"')
+            # The working tree is at 0.12.0-working; the 0.6.0 release commit carried 0.6.0-working.
+            data = data.replace(b'"version": "0.12.0-working"', b'"version": "0.6.0-working"')
         target.write_bytes(data)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "frontend 0.6.0")

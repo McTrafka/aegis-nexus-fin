@@ -51,12 +51,12 @@ AEGIS NEXUS строит цифровую модель инфраструкту�
 | Область | В `main` | На стенде (03.12.2026) |
 |---|---|---|
 | Backend/API | `0.16.2-working`, контракт OpenAPI `0.22.0-working`, симулятор `0.11.0` | развёрнут установщиком [`install_backend_0_22_0.sh`](README_RELEASE_BACKEND_0_22_0.md) |
-| Frontend | `0.11.2-working` (RU / EN / KK, демо-данные переведены; установщик [`install_frontend_0_11_2.sh`](README_RELEASE_FRONTEND_0_11_2.md)) | `0.11.1-working` развёрнут установщиком [`install_frontend_0_11_1.sh`](README_RELEASE_FRONTEND_0_11_1.md); `0.11.2-working` подготовлен, не развёрнут |
+| Frontend | `0.12.0-working` (экраны финансового модуля FIN-1.0, контракт `0.23.0-working`; установщик [`install_frontend_0_12_0.sh`](README_RELEASE_FRONTEND_0_12_0.md), только после backend `0.23.0`) | `0.11.1-working` развёрнут установщиком [`install_frontend_0_11_1.sh`](README_RELEASE_FRONTEND_0_11_1.md); `0.11.2-working` и `0.12.0-working` подготовлены, не развёрнуты |
 | База данных | миграции `0001`–`0017` | `0001`–`0017` |
 | Доступ | — | только HTTPS через шлюз ([docs/deploy-lan-https.md](docs/deploy-lan-https.md)), прямой доступ к API закрыт |
 | ML и LLM | экспериментальные, по умолчанию выключены | выключены |
 
-Документация релизов: [backend 0.22.0](README_RELEASE_BACKEND_0_22_0.md), [frontend 0.11.2](README_RELEASE_FRONTEND_0_11_2.md), [frontend 0.11.1](README_RELEASE_FRONTEND_0_11_1.md), [frontend 0.11.0](README_RELEASE_FRONTEND_0_11_0.md), [frontend 0.10.0](README_RELEASE_FRONTEND_0_10_0.md), [чистая установка демо-стенда](README_DEPLOY_CLOUD_DEMO.md), [HTTPS в локальной сети](docs/deploy-lan-https.md), история — `CHANGELOG_*.md` и [frontend/CHANGELOG.md](frontend/CHANGELOG.md).
+Документация релизов: [backend 0.22.0](README_RELEASE_BACKEND_0_22_0.md), [frontend 0.12.0](README_RELEASE_FRONTEND_0_12_0.md), [frontend 0.11.2](README_RELEASE_FRONTEND_0_11_2.md), [frontend 0.11.1](README_RELEASE_FRONTEND_0_11_1.md), [frontend 0.11.0](README_RELEASE_FRONTEND_0_11_0.md), [frontend 0.10.0](README_RELEASE_FRONTEND_0_10_0.md), [чистая установка демо-стенда](README_DEPLOY_CLOUD_DEMO.md), [HTTPS в локальной сети](docs/deploy-lan-https.md), история — `CHANGELOG_*.md` и [frontend/CHANGELOG.md](frontend/CHANGELOG.md).
 
 Слияние в `main` — не развёртывание: любая установка выполняется документированным установщиком с бэкапом и проверкой.
 
@@ -83,7 +83,7 @@ AEGIS NEXUS строит цифровую модель инфраструкту�
 | Backend на FastAPI | `backend/src/aegis_nexus/` | API, аутентификация и RBAC, моделирование, риски и управление наборами данных |
 | Исходный OpenAPI | `backend/src/aegis_nexus/openapi-v1.13.json` (`0.22.0-working`) | зафиксированный контракт среды выполнения |
 | Frontend на React | `frontend/` | Рабочая панель и Техническая консоль |
-| Копия контракта для frontend | `frontend/contract/openapi-0.22.0-working.json` | источник для генерации типов TypeScript |
+| Копия контракта для frontend | `frontend/contract/openapi-0.23.0-working.json` | источник для генерации типов TypeScript |
 | Миграции PostgreSQL | `migrations/` | неизменяемая история прямых миграций |
 | Конфигурация среды выполнения | `compose.yaml`, `compose.backend.yaml`, `compose.worker.yaml` | база данных, API, frontend и необязательный обработчик подготовки данных |
 | Релизные инструменты | `install_*.sh`, `scripts/` | предварительные проверки, установка, smoke-тесты, резервное копирование и проверка восстановления |
