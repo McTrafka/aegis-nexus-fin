@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     # Same local-only model server, model, timeout and job limits as the draft; the model only
     # selects statements over server-extracted facts (docs/llm_explain/DESIGN.md).
     llm_explain_enabled: bool = False
+    # Financial facts (FIN-1.0 block `financial`) in the explanation; off by default (docs/llm_explain/DESIGN.md).
+    llm_explain_financial_enabled: bool = False
 
     def ml_split_key_id_value(self) -> str | None:
         """The configured split key ID when it is exactly 64 lowercase hex characters, else None."""
