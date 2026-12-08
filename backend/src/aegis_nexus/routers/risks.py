@@ -100,6 +100,14 @@ class RiskUpdate(StrictModel):
     category: RiskCategory | None = None
     status: RiskStatus | None = None
     owner_user_id: UUID | None = None
+    source_run_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Since 0.23.0-working: link the risk to another simulation run of the organization "
+            "(422 risk.run_invalid otherwise; null removes the link). The ALE of the risk uses the "
+            "financial result of this run."
+        ),
+    )
 
     @model_validator(mode="after")
     def at_least_one_field(self) -> "RiskUpdate":
@@ -400,6 +408,20 @@ def _validate_user(connection, user_id: UUID | None, organization_id: UUID) -> N
         )
 
 
+def _validate_run(connection, run_id: UUID, organization_id: UUID) -> None:
+    found = connection.execute(
+        text("SELECT 1 FROM simulation_run WHERE id = :id AND organization_id = :organization_id"),
+        {"id": run_id, "organization_id": organization_id},
+    ).scalar_one_or_none()
+    if found is None:
+        raise ProblemException(
+            status=422,
+            code="risk.run_invalid",
+            title="Invalid simulation run",
+            detail="The run was not found",
+        )
+
+
 def _validate_references(connection, payload: RiskCreate, organization_id: UUID) -> None:
     _validate_user(connection, payload.owner_user_id, organization_id)
     if payload.model_id is not None:
@@ -415,17 +437,7 @@ def _validate_references(connection, payload: RiskCreate, organization_id: UUID)
                 detail="The model was not found",
             )
     if payload.source_run_id is not None:
-        found = connection.execute(
-            text("SELECT 1 FROM simulation_run WHERE id = :id AND organization_id = :organization_id"),
-            {"id": payload.source_run_id, "organization_id": organization_id},
-        ).scalar_one_or_none()
-        if found is None:
-            raise ProblemException(
-                status=422,
-                code="risk.run_invalid",
-                title="Invalid simulation run",
-                detail="The run was not found",
-            )
+        _validate_run(connection, payload.source_run_id, organization_id)
     if payload.asset_ids:
         valid = set(
             connection.execute(
@@ -563,6 +575,8 @@ def update_risk(
         changes = payload.model_dump(exclude_unset=True)
         if "owner_user_id" in changes:
             _validate_user(connection, changes["owner_user_id"], user.organization_id)
+        if changes.get("source_run_id") is not None:
+            _validate_run(connection, changes["source_run_id"], user.organization_id)
         assignments = [f"{name} = :{name}" for name in changes]
         assignments.extend(["version_no = version_no + 1", "updated_at = clock_timestamp()"])
         connection.execute(
@@ -581,7 +595,17 @@ def update_risk(
             correlation_id=request.state.correlation_id,
             before_hash=before_etag.strip('"'),
             after_hash=after_etag.strip('"'),
-            details={"fields": sorted(changes)},
+            details={
+                "fields": sorted(changes),
+                **(
+                    {
+                        "source_run_id_before": str(before["source_run_id"]) if before["source_run_id"] else None,
+                        "source_run_id_after": str(after["source_run_id"]) if after["source_run_id"] else None,
+                    }
+                    if "source_run_id" in changes
+                    else {}
+                ),
+            },
         )
         read = _risk_read(connection, after)
     response.headers["ETag"] = after_etag

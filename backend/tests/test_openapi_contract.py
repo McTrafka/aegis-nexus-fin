@@ -503,6 +503,7 @@ FIN_EXTENDED = {
     "AssessmentRead": {"annual_frequency", "residual_annual_frequency"},
     "RiskRead": {"financial"},
     "SimulationResultDocument": {"financial"},
+    "RiskUpdate": {"source_run_id"},  # 0.23.0: relink a risk to a run with a financial result
     "ComparisonCreate": {"annual_frequency", "risk_id"},
 }
 

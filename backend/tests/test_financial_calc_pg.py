@@ -435,6 +435,41 @@ def test_the_risk_list_carries_the_blocks_and_does_not_query_per_risk(chain) -> 
     assert patched.status_code == 200 and patched.json()["financial"] == items["FINC-1"]["financial"]
 
 
+def test_relinking_a_risk_to_a_fresh_run_gives_it_an_ale(chain) -> None:
+    """0.23.0: PATCH /risks/{id} takes source_run_id, so a risk assessed on a pre-FIN-1.0 run gets an ALE."""
+    import uuid
+
+    analyst = chain["clients"]["analyst"]
+    risk_id = _create_risk(chain, "FINC-R1", chain["state"]["old_run"])  # stored result has no block
+    _assess(chain, risk_id, likelihood=3)
+    current = analyst.get(f"/api/v1/risks/{risk_id}")
+    assert current.json()["financial"]["notes"] == ["source_run_without_financial"]
+
+    foreign = analyst.patch(f"/api/v1/risks/{risk_id}", json={"source_run_id": str(uuid.uuid4())},
+                            headers={"If-Match": current.headers["ETag"]})
+    assert foreign.status_code == 422 and foreign.json()["code"] == "risk.run_invalid"
+
+    relinked = analyst.patch(f"/api/v1/risks/{risk_id}", json={"source_run_id": chain["state"]["baseline_run"]},
+                             headers={"If-Match": current.headers["ETag"]})
+    assert relinked.status_code == 200, relinked.text
+    body = relinked.json()
+    assert body["source_run_id"] == chain["state"]["baseline_run"] and body["version_no"] == current.json()["version_no"] + 1
+    assert body["financial"]["ale_kzt"] == _money(chain["state"]["baseline_loss"])  # likelihood 3 -> 1 a year
+    assert body["financial"]["notes"] == ["frequency_from_likelihood_scale"]
+
+    from sqlalchemy import text
+
+    from aegis_nexus.database import get_engine
+
+    with get_engine().connect() as connection:
+        details = connection.execute(
+            text("SELECT details FROM audit_event WHERE action = 'risks.update' AND object_id = :id "
+                 "ORDER BY occurred_at DESC LIMIT 1"), {"id": risk_id}).scalar_one()
+    assert details["fields"] == ["source_run_id"]
+    assert details["source_run_id_before"] == chain["state"]["old_run"]
+    assert details["source_run_id_after"] == chain["state"]["baseline_run"]
+
+
 # ------------------------------------------------------------------------------------------ comparisons
 
 def _compare(chain, **extra):

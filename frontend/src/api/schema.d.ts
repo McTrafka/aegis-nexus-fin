@@ -1263,6 +1263,7 @@ export interface components {
       category?: "cyber" | "availability" | "confidentiality" | "integrity" | "third_party" | "compliance" | "operational" | null;
       status?: "identified" | "assessed" | "treatment_planned" | "accepted" | "closed" | null;
       owner_user_id?: string | null;
+      source_run_id?: string | null;
     };
     Role: "Admin" | "Modeler" | "Analyst" | "Viewer";
     RunAccepted: {
