@@ -85,7 +85,7 @@ export AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
 | Шаг | Команда | Изменяет систему |
 |---|---|---|
 | 1 | `bash install_cloud_demo.sh --preflight` | нет |
-| 2 | `bash install_cloud_demo.sh --dry-run` — точный план: коммит, образы, 15 миграций по порядку, файлы, firewall, units | нет |
+| 2 | `bash install_cloud_demo.sh --dry-run` — точный план: коммит, образы, 19 файлов миграций (0001–0018) по порядку, файлы, firewall, units | нет |
 | 3 | `bash install_cloud_demo.sh` — установка, edge в режиме **bootstrap** (только ACME на :80) | да |
 | 4 | Снаружи: DNS указывает на сервер, порт 80 доступен | нет |
 | 5 | `AEGIS_ACME_EMAIL=<email> bash install_cloud_demo.sh --issue-certificate --acme-staging` — тест на staging | да |
@@ -151,7 +151,7 @@ export AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
 - **Контейнеры:** 4 healthy, restarts 0; `aegis-ml-worker` и `aegis-ollama` отсутствуют.
 - **Порты:** публикует только `aegis-edge` (8080, 8443); TCP-слушатели снаружи — только 22, 80, 443.
 - **БД:** миграции ровно `0001,0002,0002-ml-foundation,0003-risk-response,0004,…,0014`.
-- **API изнутри контейнера:** `/api/v1/health/ready` = 200; версия `0.16.2-working`; digest OpenAPI совпадает с `frontend/contract/openapi-0.17.0-working.json`.
+- **API изнутри контейнера:** `/api/v1/health/ready` = 200; версия `0.16.2-working`; digest OpenAPI совпадает с `frontend/contract/openapi-0.23.0-working.json`.
 - **Флаги API:** `AEGIS_COOKIE_SECURE=true`, worker и LLM — `false`.
 - **Через edge (https):**
   - `/`, `/workspace`, `/workspace/infrastructure`, `/console` = 200; `/api/v1/health/ready` = 200;
@@ -276,7 +276,7 @@ CI проверяет установщик дважды: на подменённ
 
 - дамп читается `pg_restore --list`;
 - в нём есть ACL;
-- 10 функций принадлежат `aegis_function_owner`;
+- 17 функций SECURITY DEFINER (10 из 0014, 7 из 0017) принадлежат `aegis_function_owner`; две функции 0018 не SECURITY DEFINER, принадлежат учётной записи миграций и в подсчёт не входят;
 - в `roles.sql` нет паролей;
 - `sha256sum --check --strict` проходит.
 
@@ -340,7 +340,7 @@ cd /secure/aegis-backups/aegis_cloud_<UTC>_<commit12> && sha256sum --check --str
    - в нём есть только суперпользователь-владелец и база `postgres`;
    - `--network none`, без опубликованных портов, с меткой `aegis.restore-verify`;
    - каталог данных — `mktemp` в `/var/tmp`.
-3. Читает `pg_restore --list`: есть ACL, 10 функций принадлежат `aegis_function_owner`.
+3. Читает `pg_restore --list`: есть ACL, 17 функций принадлежат `aegis_function_owner` (0018 их не добавляет).
 4. Восстанавливает **сначала роли** из `roles.sql`, без строки `CREATE ROLE` суперпользователя-владельца. Атрибуты ролей и членство должны совпасть с манифестом.
 5. Восстанавливает БД: `pg_restore --create --exit-on-error`. База создаётся так, как записана в дампе: владелец, кодировка, привилегии уровня БД (`REVOKE TEMPORARY` из 0013), владельцы и ACL объектов. Владелец и привилегии БД должны совпасть с манифестом.
 6. Сверяет с рабочей БД на момент бэкапа:
@@ -416,7 +416,7 @@ docker ps -a --filter label=aegis.restore-verify
 - `aegis_db_owner` создаётся образом PostgreSQL;
 - `aegis_app` (LOGIN, пароль из `secrets/app_db_password`) создаёт установщик;
 - `aegis_worker` и `aegis_function_owner` создают миграции 0012 и 0014;
-- в БД уже применены миграции `0001`–`0014`.
+- в БД уже применены миграции `0001`–`0018`.
 
 `roles.sql` поверх них упадёт на `CREATE ROLE`, а `pg_restore` в такую БД — на уже существующих объектах. Поэтому `roles.sql` **не применяется**. Роли нового стенда сверяются с манифестом, и при любом расхождении восстановление останавливается до изменений. Пустая БД установщика не удаляется: её переименовывают, а БД восстанавливается из дампа заново через `pg_restore --create`.
 

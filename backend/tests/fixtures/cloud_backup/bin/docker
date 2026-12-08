@@ -13,7 +13,7 @@ import sys
 FAKE = os.environ["FAKE_DIR"]
 FAIL = [k for k in os.environ.get("FAKE_FAIL", "").split(",") if k]
 REGISTRY = ("0001,0002,0002-ml-foundation,0003-risk-response,0004,0005,0006,0007,0008,0009,0010,"
-            "0011,0012,0013,0014,0015,0016,0017")
+            "0011,0012,0013,0014,0015,0016,0017,0018")
 FUNCTIONS = ["ml_prep_job_claim", "ml_prep_job_complete", "ml_prep_job_fail", "ml_prep_job_heartbeat",
              "ml_prep_job_release", "ml_prep_job_requeue", "ml_prep_job_cancel", "ml_prep_job_status",
              "ml_prep_job_cleanup", "ml_feature_mapping_revoke",

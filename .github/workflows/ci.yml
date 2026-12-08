@@ -1072,7 +1072,7 @@ jobs:
 
   cloud-install:
     # Cloud demo fresh install (install_cloud_demo.sh) end to end on this ephemeral runner:
-    # real Docker builds, PostgreSQL 17, migrations 0001-0017, API, frontend, edge and the
+    # real Docker builds, PostgreSQL 17, migrations 0001-0018, API, frontend, edge and the
     # certbot deploy hook. OS-level doubles only (SELinux, firewalld, systemd, sshd, DNS, disk)
     # and a certbot double: no ACME request, no host firewall or systemd change.
     name: Cloud demo · fresh install
@@ -1090,7 +1090,7 @@ jobs:
 
   cloud-backup:
     # PR 4: backup of the cloud demo database WITH owners and ACLs, then restore verification in a
-    # NEW temporary PostgreSQL 17 (roles, owners, ACLs, migrations 0001-0017 and the unchanged
+    # NEW temporary PostgreSQL 17 (roles, owners, ACLs, migrations 0001-0018 and the unchanged
     # scripts/v14_6b2_restore_verify.sh), then the manual recovery of README 10.5 onto a second,
     # fresh stand on the same runner after the source stand and its PostgreSQL image are removed. Real failures too: pg_dump / pg_dumpall errors, no space
     # (tmpfs), damaged dump, wrong sha256, failed restore. The production containers and database

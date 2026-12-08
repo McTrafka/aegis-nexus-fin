@@ -79,7 +79,7 @@ live_sql() {
     docker exec -i aegis-postgres sh -c 'exec psql -X -q -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 }
 REGISTRY="$(live_sql <<<"SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations")"
-[[ "$REGISTRY" == "$EXPECTED_REGISTRY" ]] || fail "schema_migrations is '$REGISTRY', expected 0001-0017"
+[[ "$REGISTRY" == "$EXPECTED_REGISTRY" ]] || fail "schema_migrations is '$REGISTRY', expected 0001-0018"
 FINGERPRINT="$(fingerprint_sql "$REPO_DIR" | live_sql)"
 [[ "$FINGERPRINT" =~ ^[0-9a-f]{32}\|[0-9]+$ ]] || fail "cannot compute the owner/ACL fingerprint"
 SERVER_VERSION="$(live_sql <<<"SHOW server_version")"
@@ -126,7 +126,7 @@ LISTING="$(docker exec -i aegis-postgres pg_restore --list < "$WORK/aegis_nexus.
 ACL_ENTRIES="$(grep -cE '^[0-9]+; [0-9]+ [0-9]+ ACL ' <<<"$LISTING" || true)"
 OWNED="$(grep -cE '^[0-9]+; [0-9]+ [0-9]+ FUNCTION public ml_(prep_job|train_job|feature_mapping_revoke)[a-z_]*\(.*\) aegis_function_owner$' <<<"$LISTING" || true)"
 (( ACL_ENTRIES > 0 )) || fail "the dump has no ACL entries"
-[[ "$OWNED" == 17 ]] || fail "the dump lists $OWNED of 17 functions owned by aegis_function_owner (0014: 10, 0017: +7)"
+[[ "$OWNED" == 17 ]] || fail "the dump lists $OWNED of 17 functions owned by aegis_function_owner (0014: 10, 0017: +7; the two functions of 0018 are not SECURITY DEFINER and are not counted)"
 for role in aegis_app aegis_worker aegis_function_owner "$DB_OWNER"; do
     grep -qx "CREATE ROLE $role;" "$WORK/roles.sql" || fail "roles.sql does not create $role"
 done
@@ -214,6 +214,6 @@ chmod 0700 "$WORK"
 mv -T "$WORK" "$BACKUP_ROOT/$NAME" || fail "could not rename the backup into place"
 WORK=""
 log "OK $BACKUP_ROOT/$NAME"
-log "dump sha256 $(sed -n 's/  aegis_nexus.dump$//p' "$BACKUP_ROOT/$NAME/SHA256SUMS"), $(stat -c %s "$BACKUP_ROOT/$NAME/aegis_nexus.dump") bytes; $ACL_ENTRIES ACL entries; migrations 0001-0017"
+log "dump sha256 $(sed -n 's/  aegis_nexus.dump$//p' "$BACKUP_ROOT/$NAME/SHA256SUMS"), $(stat -c %s "$BACKUP_ROOT/$NAME/aegis_nexus.dump") bytes; $ACL_ENTRIES ACL entries; migrations 0001-0018"
 log "stored files: $STORED"
 log "next: bash $SCRIPT_DIR/restore-verify.sh $BACKUP_ROOT/$NAME"
