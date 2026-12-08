@@ -179,7 +179,7 @@ class FinancialServiceParams(OpenModel):
     data_loss_cost_per_hour_kzt: MoneyText | None = None
     incident_fixed_cost_kzt: MoneyText | None = None
     rto_breach_penalty_kzt: MoneyText | None = None
-    is_synthetic: bool = False
+    is_synthetic: bool | None = Field(default=None, description="null when the service had no parameters row")
     row_version: int | None = None
 
 
@@ -187,7 +187,7 @@ class FinancialControlSetParams(OpenModel):
     control_set_id: str
     implementation_cost_kzt: MoneyText | None = None
     annual_maintenance_kzt: MoneyText | None = None
-    is_synthetic: bool = False
+    is_synthetic: bool | None = Field(default=None, description="null when the control set had no parameters row")
     row_version: int | None = None
 
 
@@ -274,7 +274,9 @@ class ComparisonFinancial(OpenModel):
     rosi: RatioText | None = Field(default=None, description="4 fraction digits; null when the control costs are not set")
     rosi_percent: RatioText | None = Field(default=None, description="2 fraction digits")
     payback_years: RatioText | None = Field(default=None, description="2 fraction digits; null when the measures do not pay back")
-    pays_back: bool = False
+    pays_back: bool | None = Field(
+        default=None, description="false: the ALE reduction does not cover the maintenance; null when the control costs are not set"
+    )
     notes: list[str] = Field(default_factory=list, description="Note codes of FIN-1.0 section 6")
 
 
