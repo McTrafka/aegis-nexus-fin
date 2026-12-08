@@ -140,9 +140,10 @@ class LlmExplainError(Exception):
 
 def _decimal(value: Any) -> Decimal | None:
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
     except (InvalidOperation, ValueError, TypeError):
         return None
+    return number if number.is_finite() else None
 
 
 def _num(value: Any) -> str | None:
@@ -227,6 +228,7 @@ def _financial_facts(financial: dict[str, Any], service_names: dict[str, str]) -
     for index, item in enumerate(ranked[:MAX_FIN_SERVICES], 1):
         facts.append({
             "fact_id": f"F-FIN-SERVICE-{index:02d}", "kind": "service_loss",
+            "mode": mode, "complete": not item.get("missing_parameters"),
             "loss_kzt": _num_money(item.get("loss_kzt")), "downtime_hours": _num_money(item.get("downtime_hours")),
             "rto_breached": item.get("rto_breached"), "unrecovered_to_horizon": item.get("unrecovered_to_horizon"),
             "label": service_names.get(str(item.get("service_id"))),
@@ -371,13 +373,16 @@ def _render_financial(template: str, facts: list[dict[str, Any]], by_id: dict[st
     if template == "service_loss":
         fact = facts[0]
         name = fact.get("label") or "Название сервиса недоступно"
-        parts = [f"ущерб {_money(fact.get('loss_kzt'))}"]
+        loss_word = "средний ущерб" if fact.get("mode") == "monte_carlo" else "ущерб"
+        parts = [f"{loss_word} {_money(fact.get('loss_kzt'))}"]
         if fact.get("downtime_hours") is not None:
             parts.append(f"простой {_fmt(fact['downtime_hours'], 2)} ч")
         if fact.get("rto_breached") is True:
             parts.append("RTO нарушен")
         if fact.get("unrecovered_to_horizon") is True:
             parts.append("не восстановлен к концу сценария")
+        if fact.get("complete") is False:
+            parts.append("часть параметров не задана")
         return f"Сервис «{name}»: {', '.join(parts)}."
     if template == "financial_note":
         return FIN_NOTE_TEXTS[facts[0]["code"]]

@@ -238,3 +238,71 @@ def test_router_models_accept_financial_result_without_error() -> None:
                       chat=lambda *a, _s=statements, **k: answer(*_s))
         parsed = ExplanationResult(**out.result)
         assert parsed.prompt_version == "explain-prompt-2-fin" and len(parsed.facts) == len(facts)
+
+
+# ------------------------------------------------------------------------------------------ review fixes
+def test_service_loss_mode_complete_and_wording() -> None:
+    det = _service("s-pay", "9250000.00", missing_parameters=["rto_target_minutes"])
+    doc = {**det_doc(), "financial": {**DET_FIN, "services": [det]}}
+    facts = fin_facts(doc)
+    fact = by_id(facts)["F-FIN-SERVICE-01"]
+    assert fact["mode"] == "deterministic" and fact["complete"] is False
+    text = render_one(facts, "service_loss", ["F-FIN-SERVICE-01"])
+    assert text.startswith("Сервис «Card payments»: ущерб ") and "средний" not in text and text.endswith("часть параметров не задана.")
+
+    mc = fin_facts(mc_doc())
+    assert by_id(mc)["F-FIN-SERVICE-01"]["mode"] == "monte_carlo" and by_id(mc)["F-FIN-SERVICE-01"]["complete"] is True
+    mc_text = render_one(mc, "service_loss", ["F-FIN-SERVICE-01"])
+    assert "средний ущерб" in mc_text and "не задана" not in mc_text
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", float("nan"), float("inf")])
+def test_decimal_drops_non_finite(value: Any) -> None:
+    assert le._decimal(value) is None
+    assert le._num_money(value) is None
+    assert le._decimal("1.50") is not None
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_router_passes_financial_flag_to_build_facts(monkeypatch: pytest.MonkeyPatch, flag: bool) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from aegis_nexus.llm_draft_jobs import DraftJob
+    from aegis_nexus.routers import llm_explain as router
+
+    class FakeQueue:
+        def submit(self, *, organization_id, user_id, input_chars, runner, max_active, ttl_seconds):  # noqa: ANN001
+            return DraftJob(id=uuid4(), organization_id=organization_id, user_id=user_id, input_chars=input_chars)
+
+        def known_ids(self):  # noqa: ANN201
+            return set()
+
+    class FakeEngine:
+        @contextmanager
+        def connect(self):  # noqa: ANN201
+            yield None
+
+    captured: dict[str, Any] = {}
+    real_build = router.build_facts
+
+    def spy(document, component_names, service_names, **kwargs):  # noqa: ANN001, ANN202
+        facts = real_build(document, component_names, service_names, **kwargs)
+        captured["kwargs"], captured["facts"] = kwargs, facts
+        return facts
+
+    settings = SimpleNamespace(llm_explain_enabled=True, llm_explain_financial_enabled=flag, llm_base_url="http://127.0.0.1:11434",
+                               llm_model="m", llm_timeout_seconds=5, llm_max_active_jobs=3, llm_job_ttl_seconds=60)
+    monkeypatch.setattr(router, "get_settings", lambda: settings)
+    monkeypatch.setattr(router, "validate_csrf", lambda *_: None)
+    monkeypatch.setattr(router, "get_engine", lambda: FakeEngine())
+    monkeypatch.setattr(router, "_result_document", lambda *_: det_doc())
+    monkeypatch.setattr(router, "_names", lambda *_: (NAMES, NAMES_FIN))
+    monkeypatch.setattr(router, "build_facts", spy)
+    monkeypatch.setattr(router, "QUEUE", FakeQueue())
+    user = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    request = SimpleNamespace(state=SimpleNamespace(correlation_id="c"))
+    router.create_explanation(uuid4(), request, user)
+    assert captured["kwargs"] == {"financial_enabled": flag}
+    assert any(f["fact_id"].startswith("F-FIN") for f in captured["facts"]) is flag

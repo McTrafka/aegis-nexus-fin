@@ -134,6 +134,11 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
   MEAN не допускается), `service_loss`, `financial_note`; плюс прежние. Не более 8 утверждений.
 - Рендер на сервере: суммы `9 250 000 ₸` (неразрывные пробелы U+00A0, как `Intl ru-RU`) (без копеек, `ROUND_HALF_UP`), часы с запятой, тексты пометок — ровно RU-тексты
   FIN-1.0 §6, при `is_synthetic` в `financial_total` добавляется «(синтетические параметры)». Валидатор fail closed.
+- В финансовом режиме `chat` вызывается с дополнительными kwargs `system_prompt` и `output_schema`
+  (`chat(url, model, text, timeout, system_prompt=..., output_schema=...)`); внешний `ChatFunction` обязан их принимать.
+  Классический режим вызывает `chat` с четырьмя позиционными аргументами, как раньше.
+- `service_loss` несёт `mode` (при `monte_carlo` текст «средний ущерб») и `complete` (`false`, если у сервиса есть
+  `missing_parameters`; в тексте добавляется «часть параметров не задана»). `_decimal` отбрасывает NaN/Infinity.
 - Контракт (аддитивно, версия 0.23.0-working не меняется): `ExplanationFact` — расширены `fact_id` (pattern), `kind`,
   `quantile` (+`mean`) и необязательные поля `mode`, `loss_kzt`, `complete`, `is_synthetic`, `downtime_hours`,
   `rto_breached`, `unrecovered_to_horizon`, `code`; `ExplanationStatement.template` — +5 шаблонов.
