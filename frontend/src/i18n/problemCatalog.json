@@ -92,6 +92,24 @@
         "Both comparison runs must be completed"
       ]
     },
+    "comparison.risk_not_assessed": {
+      "statuses": [
+        409
+      ],
+      "title": "Risk not assessed",
+      "details": [
+        "The risk has no assessment to take the event frequency from"
+      ]
+    },
+    "comparison.risk_not_found": {
+      "statuses": [
+        404
+      ],
+      "title": "Risk not found",
+      "details": [
+        "The risk must exist in the current organization"
+      ]
+    },
     "comparison.run_not_found": {
       "statuses": [
         404

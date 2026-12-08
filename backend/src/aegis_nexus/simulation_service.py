@@ -8,6 +8,10 @@ from sqlalchemy import text
 
 from aegis_nexus.control_effects import apply_control_effects
 from aegis_nexus.database import get_engine
+from aegis_nexus.financial import (
+    MonteCarloFinancialAccumulator,
+    build_deterministic_financial,
+)
 from aegis_nexus.monte_carlo import MonteCarloCancelled, run_monte_carlo
 from aegis_nexus.simulation_engine import (
     IMPACT_METHOD_VERSION,
@@ -145,6 +149,27 @@ def _load_inputs(connection, run_id: UUID) -> dict[str, object]:
             """,
             {"model_id": model_id},
         ),
+        "service_financials": rows(
+            """
+            SELECT service_id, revenue_loss_per_hour_kzt, data_loss_cost_per_hour_kzt,
+                   incident_fixed_cost_kzt, rto_breach_penalty_kzt,
+                   is_synthetic, row_version
+            FROM business_service_financials WHERE model_id = :model_id
+            """,
+            {"model_id": model_id},
+        ),
+        "control_set_financials": (
+            rows(
+                """
+                SELECT control_set_id, implementation_cost_kzt, annual_maintenance_kzt,
+                       is_synthetic, row_version
+                FROM control_set_financials WHERE control_set_id = :control_set_id
+                """,
+                {"control_set_id": run["control_set_id"]},
+            )
+            if run["control_set_id"] is not None
+            else []
+        ),
         "control_effects": rows(
             """
             SELECT csi.protective_control_id,
@@ -232,8 +257,20 @@ def execute_run(run_id: UUID) -> None:
             "step_duration_minutes": run["step_duration_minutes"],
         }
 
+        financial_params = {
+            str(item["service_id"]): item for item in inputs["service_financials"]
+        }
+        control_set_financial_params = (
+            inputs["control_set_financials"][0] if inputs["control_set_financials"] else None
+        )
+
         if run["parameter_mode"] == "monte_carlo":
             last_reported = 0
+            financial_accumulator = MonteCarloFinancialAccumulator(
+                financial_params,
+                max_steps=int(run["max_steps"]),
+                step_duration_minutes=run["step_duration_minutes"],
+            )
 
             def report_progress(completed: int, total: int) -> bool:
                 nonlocal last_reported
@@ -270,12 +307,26 @@ def execute_run(run_id: UUID) -> None:
                 master_seed=int(run["master_seed"]),
                 iterations=int(run["iteration_count"]),
                 progress_callback=report_progress,
+                iteration_observer=lambda iteration: financial_accumulator.add_iteration(
+                    iteration["service_results"]
+                ),
                 **engine_inputs,
+            )
+            financial = financial_accumulator.build(
+                [item["service_id"] for item in result["service_results"]],
+                control_set_financial_params,
             )
         else:
             result = run_deterministic(
                 propagation_threshold=parameters.get("propagation_threshold", "0.5"),
                 **engine_inputs,
+            )
+            financial = build_deterministic_financial(
+                result["service_results"],
+                financial_params,
+                control_set_financial_params,
+                max_steps=int(run["max_steps"]),
+                step_duration_minutes=run["step_duration_minutes"],
             )
 
         if control_provenance:
@@ -359,6 +410,7 @@ def execute_run(run_id: UUID) -> None:
             "validation_status": "synthetic_only",
             "parameter_provenance": control_provenance,
             "aggregates": result["aggregates"],
+            "financial": financial,
         }
         result_checksum = canonical_hash(result_document)
 

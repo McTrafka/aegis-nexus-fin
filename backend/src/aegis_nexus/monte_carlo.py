@@ -10,6 +10,7 @@ from aegis_nexus.simulation_foundation import MonteCarloPlan
 
 
 ProgressCallback = Callable[[int, int], bool]
+IterationObserver = Callable[[dict[str, Any]], None]
 
 
 class MonteCarloCancelled(Exception):
@@ -123,6 +124,7 @@ def run_monte_carlo(
     max_steps: int,
     step_duration_minutes: Decimal,
     progress_callback: ProgressCallback | None = None,
+    iteration_observer: IterationObserver | None = None,
 ) -> dict[str, Any]:
     plan = MonteCarloPlan(master_seed=master_seed, iterations=iterations)
     results: list[dict[str, Any]] = []
@@ -153,6 +155,8 @@ def run_monte_carlo(
             propagation_threshold=Decimal("0.5"),
         )
         results.append(result)
+        if iteration_observer is not None:
+            iteration_observer(result)
         if progress_callback is not None and not progress_callback(index + 1, iterations):
             raise MonteCarloCancelled
 
