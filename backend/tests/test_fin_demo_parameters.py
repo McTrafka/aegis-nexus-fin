@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
 from pathlib import Path
 import re
 import threading
@@ -50,6 +49,8 @@ class State:
         names = service_names if service_names is not None else [s["name"] for s in DATA_JSON["services"]]
         self.services = {f"s{i}": {"name": n, "row": None} for i, n in enumerate(names)}
         self.control_row = None
+        self.no_mc_set = False
+        self.fail_runs = False
         self.writes: list[tuple[str, str, dict]] = []
         self.runs: dict[str, dict] = {
             OLD_RUN: {"id": OLD_RUN, "model_id": MODEL_ID, "scenario_version_id": "sv1", "parameter_set_version_id": "ps-det",
@@ -134,7 +135,8 @@ def make_server(state: State):
                     run_id = f"run-{len(state.runs)}"
                     mode = "monte_carlo" if body.get("iterations") else "deterministic"
                     state.runs[run_id] = {"id": run_id, "model_id": MODEL_ID, **body, "mode": mode,
-                                          "iteration_count": body.get("iterations"), "status": "completed",
+                                          "iteration_count": body.get("iterations"),
+                                          "status": "failed" if state.fail_runs else "completed",
                                           "financial": state.financial_snapshot()}
                     state.keys[key] = (run_id, body)
                 return self.send(202, {"run_id": run_id, "status": "queued", "status_url": "", "result_url": "",
@@ -162,14 +164,14 @@ def make_server(state: State):
             elif path == "/api/v1/control-sets/c2/financials":
                 self.send(200, self.control_read())
             elif path == "/api/v1/parameter-sets":
-                self.page([
+                self.page([p for p in [
                     {"id": "ps-det", "model_id": MODEL_ID, "name": "Демо: детерминированный", "version_no": 1,
                      "mode": "deterministic", "status": "published"},
                     {"id": "ps-mc", "model_id": MODEL_ID, "name": "Демо: Монте-Карло", "version_no": 1,
                      "mode": "monte_carlo", "status": "published"},
                     {"id": "ps-mc-draft", "model_id": MODEL_ID, "name": "Черновик", "version_no": 2,
                      "mode": "monte_carlo", "status": "draft"},
-                ])
+                ] if not (state.no_mc_set and p["id"] == "ps-mc")])
             elif path == "/api/v1/risks":
                 self.page([self.risk_read(rid) for rid in state.risks])
             elif m := re.fullmatch(r"/api/v1/risks/(r\d+)", path):
@@ -236,7 +238,7 @@ def stand(monkeypatch):
 
 
 def run(url, *extra):
-    return demo.main(["--base-url", url, "--poll-interval", "0", *extra])
+    return demo.main(["--base-url", url, "--insecure-http", "--poll-interval", "0", *extra])
 
 
 def puts(state):
@@ -290,18 +292,15 @@ def test_full_run_then_rerun_changes_nothing(stand, capsys):
     assert "создано 0, обновлено 0, без изменений 6" in out and "перепривязано 0, без изменений 4" in out
 
 
-def test_changed_parameters_give_new_runs(stand, capsys):
+def test_changed_parameters_give_new_runs(stand, capsys, tmp_path):
     state, url = stand
     assert run(url) == 0
     runs_before = len(state.runs)
     data = json.loads(DATA.read_text(encoding="utf-8"))
     data["services"][0]["revenue_loss_per_hour_kzt"] = "4100000"
-    other = Path(os.environ.get("PYTEST_TMP", "/tmp")) / "fin_demo_changed.json"
+    other = tmp_path / "fin_demo_changed.json"
     other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    try:
-        assert run(url, "--data", str(other)) == 0
-    finally:
-        other.unlink()
+    assert run(url, "--data", str(other)) == 0
     assert len(state.runs) > runs_before
     assert "обновлено 1" in capsys.readouterr().out
 
@@ -366,3 +365,75 @@ def test_run_keys_depend_on_inputs_and_parameters():
     assert key == demo.run_key(dict(body), "f1", "")
     assert key != demo.run_key(body, "f2", "") != demo.run_key(body, "f1", "x")
     assert demo.fingerprint(DATA_JSON) == demo.fingerprint(json.loads(DATA.read_text(encoding="utf-8")))
+
+
+def test_no_monte_carlo_parameter_set_fails_before_any_write(stand, capsys):
+    state, url = stand
+    state.no_mc_set = True
+    assert run(url) == 1
+    assert state.writes == []
+    assert "monte_carlo" in capsys.readouterr().err
+
+
+def test_skip_monte_carlo_needs_no_monte_carlo_set(stand, capsys):
+    state, url = stand
+    state.no_mc_set = True
+    assert run(url, "--skip-monte-carlo") == 0
+    out = capsys.readouterr().out
+    assert "Монте-Карло: пропущен (--skip-monte-carlo)" in out
+    assert not [b for _, _, b in state.writes if isinstance(b, dict) and b.get("iterations")]
+    assert [w for w in state.writes if w[1] == "/api/v1/simulation-runs"]
+
+
+def test_control_set_name_typo_fails_without_writes(stand, tmp_path, capsys):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["demo_runs"]["control_set_name"] = "Опечатка"
+    other = tmp_path / "typo.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == []
+    err = capsys.readouterr().err
+    assert "Опечатка" in err and SET_NAME in err
+
+
+def test_invalid_demo_runs_numbers_fail_without_writes(stand, tmp_path, capsys):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["demo_runs"]["monte_carlo_iterations"] = 0
+    other = tmp_path / "bad.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == [] and "monte_carlo_iterations" in capsys.readouterr().err
+
+
+def test_plain_http_refused_without_flag(stand, capsys):
+    state, url = stand
+    assert demo.main(["--base-url", url, "--poll-interval", "0"]) == 1
+    assert "https" in capsys.readouterr().err
+    assert state.writes == []
+
+
+def test_missing_ca_file_fails(stand, tmp_path, capsys):
+    state, url = stand
+    assert run(url, "--ca-file", str(tmp_path / "нет.pem")) == 1
+    assert "CA" in capsys.readouterr().err and state.writes == []
+
+
+def test_failed_run_then_new_suffix_succeeds(stand, capsys):
+    state, url = stand
+    state.fail_runs = True
+    assert run(url) == 1
+    assert "--run-key-suffix" in capsys.readouterr().err
+    state.fail_runs = False
+    assert run(url, "--run-key-suffix", "2") == 0
+
+
+def test_credentials_file_supports_export_and_comments(stand, monkeypatch, tmp_path):
+    _, url = stand
+    monkeypatch.delenv("AEGIS_PASSWORD")
+    monkeypatch.delenv("AEGIS_USERNAME")
+    secret = tmp_path / "creds"
+    secret.write_text("# комментарий\n\nexport AEGIS_USERNAME=demo-admin\nexport AEGIS_PASSWORD='pw'\n", encoding="utf-8")
+    secret.chmod(0o600)
+    assert run(url, "--credentials-file", str(secret), "--only-parameters") == 0

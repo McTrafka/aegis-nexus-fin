@@ -13,7 +13,7 @@
 ключ возвращает тот же запуск (сервер хранит ключ в запуске), изменение параметров даёт новый запуск.
 
 Учётные данные — только из окружения (AEGIS_USERNAME, AEGIS_PASSWORD) или из файла --credentials-file
-(строки KEY=VALUE, права не шире 0600). В репозитории секретов нет. Только urllib стандартной библиотеки.
+(строки KEY=VALUE или export KEY=VALUE, права не шире 0600; значения из файла перекрывают окружение). В репозитории секретов нет. Только urllib стандартной библиотеки.
 
   export AEGIS_USERNAME=... AEGIS_PASSWORD=...
   python scripts/fin_demo_parameters.py --base-url https://fin.aegis.lan --ca-file ca.pem --dry-run
@@ -51,12 +51,25 @@ class DemoError(Exception):
     pass
 
 
+class TransientError(DemoError):
+    """Сбой связи или HTTP 5xx: чтение можно повторить."""
+
+
 class Client:
-    def __init__(self, base_url: str, ca_file: str | None = None):
+    def __init__(self, base_url: str, ca_file: str | None = None, insecure_http: bool = False):
+        if not base_url.startswith("https://") and not (insecure_http and base_url.startswith("http://")):
+            raise DemoError("--base-url должен начинаться с https:// (учётные данные нельзя передавать по http)")
         self.base = base_url.rstrip("/")
         self.cookie = ""
         self.csrf = ""
-        self.context = ssl.create_default_context(cafile=ca_file) if ca_file else None
+        self.context = None
+        if ca_file:
+            if not Path(ca_file).is_file():
+                raise DemoError(f"файл CA не найден: {ca_file}")
+            try:
+                self.context = ssl.create_default_context(cafile=ca_file)
+            except (ssl.SSLError, OSError) as exc:
+                raise DemoError(f"файл CA не читается: {ca_file}: {exc}") from exc
 
     def call(self, method: str, path: str, body=None, headers: dict[str, str] | None = None):
         sent = {"Accept": "application/json", **(headers or {})}
@@ -70,12 +83,15 @@ class Client:
                 sent["X-CSRF-Token"] = self.csrf
         request = urllib.request.Request(self.base + path, data=data, headers=sent, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=60, context=self.context) as response:
-                status, hdrs, raw = response.status, response.headers, response.read()
-        except urllib.error.HTTPError as exc:
-            status, hdrs, raw = exc.code, exc.headers, exc.read()
+            try:
+                with urllib.request.urlopen(request, timeout=60, context=self.context) as response:
+                    status, hdrs, raw = response.status, response.headers, response.read()
+            except urllib.error.HTTPError as exc:
+                status, hdrs, raw = exc.code, exc.headers, exc.read()
         except urllib.error.URLError as exc:
-            raise DemoError(f"нет связи со стендом: {exc.reason}") from exc
+            raise TransientError(f"нет связи со стендом: {exc.reason}") from exc
+        except (TimeoutError, ssl.SSLError, OSError) as exc:
+            raise TransientError(f"нет связи со стендом: {exc}") from exc
         try:
             payload = json.loads(raw.decode()) if raw else None
         except ValueError:
@@ -97,13 +113,16 @@ class Client:
     def get(self, path: str, *, with_headers: bool = False):
         status, hdrs, body = self.call("GET", path)
         if status != 200:
-            raise DemoError(f"GET {path.split('?')[0]}: HTTP {status}{_problem(body)}")
+            error = TransientError if status >= 500 else DemoError
+            raise error(f"GET {path.split('?')[0]}: HTTP {status}{_problem(body)}")
         return (body, hdrs) if with_headers else body
 
     def send(self, method: str, path: str, body: dict, *, ok=(200,), headers=None):
         status, _, payload = self.call(method, path, body, headers)
         if status == 409 and method == "PUT":
             raise DemoError("конфликт версий (409): параметры изменены параллельно, повторите запуск")
+        if status in (409, 412) and method == "PATCH":
+            raise DemoError(f"риск изменён параллельно (HTTP {status}), повторите запуск")
         if status not in ok:
             raise DemoError(f"{method} {path}: HTTP {status}{_problem(payload)}")
         return payload
@@ -227,8 +246,17 @@ def step_parameters(client: Client, data: dict, model_id: str, dry_run: bool) ->
 
 def wait_run(client: Client, run_id: str, label: str, timeout: float, poll: float) -> dict:
     deadline = time.monotonic() + timeout
+    failures = 0
     while True:
-        run = client.get(f"/api/v1/simulation-runs/{run_id}")
+        try:
+            run = client.get(f"/api/v1/simulation-runs/{run_id}")
+            failures = 0
+        except TransientError:
+            failures += 1
+            if failures > 3:
+                raise
+            time.sleep(poll)
+            continue
         if run["status"] in TERMINAL:
             if run["status"] != "completed":
                 raise DemoError(f"запуск «{label}» завершился со статусом {run['status']} "
@@ -266,9 +294,23 @@ def latest_published(items: list[dict], *, model_id: str, mode: str, name: str |
     return chosen
 
 
-def step_runs(client: Client, data: dict, model_id: str, sets: dict[str, dict], risks: list[dict], ctx: dict):
+def positive_int(cfg: dict, key: str, default: int) -> int:
+    value = cfg.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise DemoError(f"demo_runs.{key} должно быть целым числом больше 0, получено {value!r}")
+    return value
+
+
+def preflight(client: Client, data: dict, model_id: str, risks: list[dict], skip_monte_carlo: bool = False) -> dict:
+    """Все проверки шага 2 до первой записи: сценарий, наборы параметров, seed, итерации, набор мер."""
     cfg = data.get("demo_runs") or {}
-    print("Шаг 2. Демо-запуски по главному сценарию")
+    seed = positive_int(cfg, "master_seed", 20261211)
+    iterations = positive_int(cfg, "monte_carlo_iterations", 1000)
+    names = [c["name"] for c in control_sets_of(data)]
+    set_name = cfg.get("control_set_name") or names[0]
+    if set_name not in names:
+        raise DemoError(f"demo_runs.control_set_name «{set_name}» не найден среди control_sets файла: "
+                        + "; ".join(f"«{n}»" for n in names))
     if cfg.get("scenario_name"):
         scenarios = [s for s in client.get_all("/api/v1/scenarios")
                      if s["model_id"] == model_id and s.get("status") == "published"]
@@ -283,20 +325,33 @@ def step_runs(client: Client, data: dict, model_id: str, sets: dict[str, dict], 
     parameter_sets = client.get_all("/api/v1/parameter-sets")
     deterministic = latest_published(parameter_sets, model_id=model_id, mode="deterministic",
                                      name=cfg.get("deterministic_parameter_set_name"), what="Параметры (детерм.)")
-    monte_carlo = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
-                                   name=cfg.get("monte_carlo_parameter_set_name"), what="Параметры (Монте-Карло)")
-    seed = int(cfg.get("master_seed", 20261211))
-    iterations = int(cfg.get("monte_carlo_iterations", 1000))
-    treated_set = sets[cfg.get("control_set_name") or control_sets_of(data)[0]["name"]]
-    base = {"scenario_version_id": scenario_version_id, "master_seed": seed, "include_trace": True}
-    det = {**base, "parameter_set_version_id": deterministic["id"]}
+    monte_carlo_id = None
+    if skip_monte_carlo:
+        print("Монте-Карло: пропущен (--skip-monte-carlo)")
+    else:
+        monte_carlo_id = latest_published(parameter_sets, model_id=model_id, mode="monte_carlo",
+                                          name=cfg.get("monte_carlo_parameter_set_name"),
+                                          what="Параметры (Монте-Карло)")["id"]
+    return {"scenario_version_id": scenario_version_id, "deterministic_id": deterministic["id"],
+            "monte_carlo_id": monte_carlo_id, "seed": seed, "iterations": iterations,
+            "control_set_name": set_name}
+
+
+def step_runs(client: Client, plan: dict, sets: dict[str, dict], ctx: dict):
+    print("Шаг 2. Демо-запуски по главному сценарию")
+    treated_set = sets[plan["control_set_name"]]
+    base = {"scenario_version_id": plan["scenario_version_id"], "master_seed": plan["seed"], "include_trace": True}
+    det = {**base, "parameter_set_version_id": plan["deterministic_id"]}
+    iterations = plan["iterations"]
     runs = {
         "baseline": launch(client, {**det, "control_set_id": None}, "детерминированный, без мер", ctx),
         "treated": launch(client, {**det, "control_set_id": treated_set["id"]},
                           f"детерминированный, с мерами «{treated_set['name']}»", ctx),
-        "monte_carlo": launch(client, {**base, "parameter_set_version_id": monte_carlo["id"], "control_set_id": None,
-                                       "iterations": iterations}, f"Монте-Карло, {iterations} итераций, без мер", ctx),
     }
+    if plan["monte_carlo_id"] is not None:
+        runs["monte_carlo"] = launch(
+            client, {**base, "parameter_set_version_id": plan["monte_carlo_id"], "control_set_id": None,
+                     "iterations": iterations}, f"Монте-Карло, {iterations} итераций, без мер", ctx)
     return runs
 
 
@@ -340,9 +395,12 @@ def step_risks(client: Client, risks: list[dict], ctx: dict) -> tuple[int, int]:
             unchanged += 1
             print(f"  {risk['code']}: {UNCHANGED}")
             continue
-        current, headers = client.get(f"/api/v1/risks/{risk['id']}", with_headers=True)
+        _, headers = client.get(f"/api/v1/risks/{risk['id']}", with_headers=True)
+        etag = headers.get("ETag")
+        if not etag:
+            raise DemoError("сервер не вернул ETag риска")
         client.send("PATCH", f"/api/v1/risks/{risk['id']}", {"source_run_id": run_id},
-                    headers={"If-Match": headers.get("ETag", "")})
+                    headers={"If-Match": etag})
         updated = client.get(f"/api/v1/risks/{risk['id']}")
         ale = (updated.get("financial") or {}).get("ale_kzt")
         shown = "нет данных" if ale is None else f"{money(ale):,.0f} ₸".replace(",", " ")
@@ -351,8 +409,13 @@ def step_risks(client: Client, risks: list[dict], ctx: dict) -> tuple[int, int]:
     return relinked, unchanged
 
 
-def print_comparison(client: Client, runs: dict, risks: list[dict]) -> None:
+def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: int) -> None:
+    """POST /simulation-comparisons пишет запись аудита, поэтому вызываем его только после перепривязки рисков
+    (она случается, когда появились новые запуски); при полностью идемпотентном прогоне сравнение пропускается."""
     if not runs.get("baseline") or not runs.get("treated"):
+        return
+    if risks and not relinked:
+        print("Сравнение «без мер / с мерами»: пропущено (новых запусков и перепривязок нет)")
         return
     body: dict[str, Any] = {"baseline_run_id": runs["baseline"], "treated_run_id": runs["treated"]}
     assessed = next((r for r in risks if r.get("latest_inherent_score") is not None), None)
@@ -391,22 +454,23 @@ def choose_model(client: Client, data: dict, risks: list[dict]) -> dict:
 
 
 def run(client: Client, data: dict, dry_run: bool, *, only_parameters: bool = False, timeout: float = 1800,
-        poll: float = 3, suffix: str = "") -> int:
+        poll: float = 3, suffix: str = "", skip_monte_carlo: bool = False) -> int:
     risks = [] if only_parameters else load_risks(client, data)
     model = choose_model(client, data, risks)
     if model.get("status") == "archived":
         raise DemoError("модель в архиве: финансовые параметры не записать")
+    plan = None if only_parameters else preflight(client, data, model["id"], risks, skip_monte_carlo)
     sets = step_parameters(client, data, model["id"], dry_run)
-    if only_parameters:
+    if plan is None:
         return 0
     ctx = {"dry_run": dry_run, "fingerprint": fingerprint(data), "suffix": suffix, "timeout": timeout, "poll": poll}
-    runs = step_runs(client, data, model["id"], sets, risks, ctx)
+    runs = step_runs(client, plan, sets, ctx)
     relinked, unchanged = step_risks(client, risks, ctx)
     if dry_run:
         print("План (dry-run): запуски и перепривязка рисков не выполнялись")
         return 0
     print(f"Итог по рискам: перепривязано {relinked}, без изменений {unchanged}")
-    print_comparison(client, runs, risks)
+    print_comparison(client, runs, risks, relinked)
     return 0
 
 
@@ -421,7 +485,13 @@ def read_credentials(path: str | None) -> tuple[str | None, str | None]:
         if mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise DemoError(f"файл учётных данных {path} доступен группе/другим: выполните chmod 600")
         for line in file.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.strip().partition("=")
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
+            key, _, value = line.partition("=")
+            key = key.strip()
             if key == "AEGIS_USERNAME" and value:
                 username = value.strip().strip("'\"")
             elif key == "AEGIS_PASSWORD" and value:
@@ -440,6 +510,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only-parameters", action="store_true", help="только шаг 1 (финансовые параметры)")
     parser.add_argument("--ca-file", default=None, help="файл CA для https со своим центром сертификации")
     parser.add_argument("--run-timeout", type=float, default=1800, help="ожидание одного запуска, секунд")
+    parser.add_argument("--insecure-http", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--skip-monte-carlo", action="store_true",
+                        help="не запускать Монте-Карло (для медленных ВМ)")
     parser.add_argument("--poll-interval", type=float, default=3, help=argparse.SUPPRESS)
     parser.add_argument("--run-key-suffix", default="", help="изменить ключи запусков (после неудачного запуска)")
     args = parser.parse_args(argv)
@@ -452,10 +525,11 @@ def main(argv: list[str] | None = None) -> int:
             data = json.loads(Path(args.data).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise DemoError(f"не удалось прочитать {args.data}: {exc}") from exc
-        client = Client(args.base_url, args.ca_file)
+        client = Client(args.base_url, args.ca_file, args.insecure_http)
         client.login(username, password)
         return run(client, data, args.dry_run, only_parameters=args.only_parameters, timeout=args.run_timeout,
-                   poll=args.poll_interval, suffix=args.run_key_suffix)
+                   poll=args.poll_interval, suffix=args.run_key_suffix,
+                   skip_monte_carlo=args.skip_monte_carlo)
     except DemoError as exc:
         print(f"ОШИБКА: {exc}", file=sys.stderr)
         return 1
