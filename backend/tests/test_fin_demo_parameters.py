@@ -273,9 +273,14 @@ def test_full_run_then_rerun_changes_nothing(stand, capsys):
     assert len(puts(state)) == 6
     assert all(b["expected_row_version"] is None and b["is_synthetic"] is True for _, _, b in puts(state))
     launched = [b for m, p, b in state.writes if p == "/api/v1/simulation-runs"]
-    # baseline, treated, Монте-Карло + повтор запуска рисков (один и тот же вход у всех четырёх -> один запуск)
+    # baseline, treated, пара Монте-Карло + повтор запуска рисков (один и тот же вход у всех четырёх -> один запуск)
     assert {(b["parameter_set_version_id"], b["control_set_id"], b.get("iterations")) for b in launched} == {
-        ("ps-det", None, None), ("ps-det", "c2", None), ("ps-mc", None, 500)}
+        ("ps-det", None, None), ("ps-det", "c2", None), ("ps-mc", None, 500), ("ps-mc", "c2", 500)}
+    mc = {r["control_set_id"]: r["id"] for r in state.runs.values() if r["parameter_set_version_id"] == "ps-mc"}
+    compared = [b for _, p, b in state.writes if p == "/api/v1/simulation-comparisons"]
+    assert compared == [{"baseline_run_id": mc[None], "treated_run_id": mc["c2"], "risk_id": compared[0]["risk_id"]}]
+    assert "(Монте-Карло — по среднему ущербу)" in out
+    assert "Заметка: в детерминированном режиме" in out  # одинаковый снимок ущерба у обоих запусков в фикстуре
     det = [b for b in launched if b["parameter_set_version_id"] == "ps-det" and b["master_seed"] == 20261211]
     assert {b["scenario_version_id"] for b in launched} == {"sv1"} and len(det) == 2
     assert all(r["source_run_id"] != OLD_RUN for r in state.risks.values())
@@ -381,6 +386,7 @@ def test_skip_monte_carlo_needs_no_monte_carlo_set(stand, capsys):
     assert run(url, "--skip-monte-carlo") == 0
     out = capsys.readouterr().out
     assert "Монте-Карло: пропущен (--skip-monte-carlo)" in out
+    assert "(детерминированные запуски)" in out
     assert not [b for _, _, b in state.writes if isinstance(b, dict) and b.get("iterations")]
     assert [w for w in state.writes if w[1] == "/api/v1/simulation-runs"]
 
@@ -428,7 +434,7 @@ def test_iterations_within_limit_are_used(stand, tmp_path, capsys):
     other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     assert run(url, "--data", str(other)) == 0
     launched = [b for _, p, b in state.writes if p == "/api/v1/simulation-runs"]
-    assert [b["iterations"] for b in launched if b.get("iterations")] == [200]
+    assert [b["iterations"] for b in launched if b.get("iterations")] == [200, 200]
     assert "Монте-Карло, 200 итераций" in capsys.readouterr().out
 
 
