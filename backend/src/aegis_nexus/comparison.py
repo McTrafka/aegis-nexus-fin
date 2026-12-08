@@ -22,6 +22,7 @@ def compare_results(
     treated_run_id: str,
     baseline: dict[str, Any],
     treated: dict[str, Any],
+    financial: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     baseline_score = _decimal(baseline["impact_score"])
     treated_score = _decimal(treated["impact_score"])
@@ -100,4 +101,6 @@ def compare_results(
             "positive reduction means the treated result has lower simulated impact",
             "comparison is synthetic-only",
         ],
+        # 0.23.0 (FIN-1.0 section 5): ALE reduction / ROSI, calculated by financial.comparison_financial.
+        "financial": financial,
     }

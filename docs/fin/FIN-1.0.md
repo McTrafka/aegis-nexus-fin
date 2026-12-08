@@ -45,7 +45,13 @@ downtime_hours = downtime_minutes / 60
 ```
 
 Формула «до горизонта» совпадает с формулой движка для восстановленного сервиса, если считать
-шагом восстановления первый шаг за горизонтом (`max_steps + 1`).
+шагом восстановления первый шаг за горизонтом (`max_steps + 1`). Движок отдаёт
+`simulated_recovery_minutes` целым числом (усечение `int`); ветка «до горизонта» не усекается.
+При целом `step_duration_minutes` (все сценарии проекта) ветки совпадают.
+
+Допущение: простой — от первого нарушения до последнего нарушенного шага включительно (как в
+движке); при перемежающихся сбоях промежутки доступности внутри этого окна тоже считаются
+простоем, ущерб может быть завышен.
 
 ### 2.2 Нарушение RTO
 
@@ -62,6 +68,11 @@ loss_kzt = revenue_loss_kzt + rto_breach_penalty_kzt + incident_fixed_cost_kzt
 ```
 
 ### 2.4 Неполные и отсутствующие параметры
+
+Незаданное поле никогда не считается нулём в ответе: в разбивке оно `null` и в `loss_kzt` не входит.
+`missing_parameters` перечисляет все незаданные из трёх полей независимо от того, применилось бы
+поле в этом событии (штраф без RTO, фикс. затраты незатронутого сервиса) — от этого зависит
+`total.complete`.
 
 * Сервис **без параметров** — нет строки в `business_service_financials` или все три поля
   (`revenue_loss_per_hour_kzt`, `incident_fixed_cost_kzt`, `rto_breach_penalty_kzt`) `NULL`:
@@ -130,6 +141,9 @@ loss_kzt = revenue_loss_kzt + rto_breach_penalty_kzt + incident_fixed_cost_kzt
 список сумм на итерацию (число итераций × число сервисов значений), в документ пишутся только
 агрегаты:
 
+* знаменатель долей — число итераций; `rto_breach_share` — доля итераций с `rto_breached = true`
+  (итерации с `null` не считаются нарушением); сервис `no_parameters` в денежные агрегаты не входит,
+  доли считаются и для него;
 * у каждого сервиса `monte_carlo = {"mean_kzt","p50_kzt","p90_kzt","p95_kzt","affected_share",
   "unrecovered_share","rto_breach_share"}`; разбивка (`revenue_loss_kzt` и т. п.),
   `downtime_*`, `rto_breached`, `unrecovered_to_horizon` в режиме Монте-Карло — `null`,
@@ -145,7 +159,8 @@ loss_kzt = revenue_loss_kzt + rto_breach_penalty_kzt + incident_fixed_cost_kzt
 
 * Вычисления — `Decimal` без промежуточного округления.
 * Суммы сервиса за событие округляются до 0,01 ₸ (`ROUND_HALF_UP`); итог = сумма уже
-  округлённых сумм сервисов. Агрегаты Монте-Карло (mean, квантили) считаются по
+  округлённых сумм сервисов (в Монте-Карло `total` считается по неокруглённым суммам итераций,
+  поэтому может отличаться от суммы средних сервисов на несколько тиын). Агрегаты Монте-Карло (mean, квантили) считаются по
   неокруглённым суммам итераций и округляются до 0,01 ₸.
 * `downtime_hours` — 4 знака, доли (`*_share`) — 6 знаков.
 * В JSON суммы — десятичные строки (как остальные `Decimal` документа), 2 знака после точки.
@@ -189,7 +204,8 @@ ALE            = частота × SLE
 
 Сравнение — пара запусков с одинаковыми входами и seed (`PAIRED-SEED-1.0`). Частота события —
 по выбору в запросе: `annual_frequency` **или** `risk_id` (частота последней оценки риска по §4,
-исходная, не остаточная); оба сразу — 422. Ничего не задано — 1 событие в год
+исходная, не остаточная; у риска нет оценки — 409 `comparison.risk_not_assessed`, риска нет в
+организации — 404 `comparison.risk_not_found`); оба сразу — 422. Ничего не задано — 1 событие в год
 (`frequency_assumed_one_per_year`).
 
 ```
@@ -201,8 +217,12 @@ ROSI       = (ΔALE − затраты) / затраты                        
                     если ΔALE − annual_maintenance_kzt ≤ 0 → null, pays_back = false («не окупается»)
 ```
 
-* Не заданы обе стоимости или их сумма 0 → `rosi = null` (`control_costs_not_set`); не задано
-  одно из полей — считается только заданное, пометка `partial_control_costs`.
+* Не заданы обе стоимости или их сумма 0 → `rosi`, `rosi_percent`, `payback_years`, `pays_back` =
+  `null` (`control_costs_not_set`).
+* `pays_back = false` ⇔ затраты заданы и ΔALE − обслуживание ≤ 0 (пометка `not_paying_back`).
+  Не задана стоимость внедрения, а ΔALE − обслуживание > 0 → `pays_back = true`,
+  `payback_years = null`.
+* Не задано одно из полей — считается только заданное, пометка `partial_control_costs`.
 * У любого из запусков нет блока или SLE `null` → `financial: null` в сравнении.
 
 Блок `financial` ответа сравнения:
@@ -211,9 +231,9 @@ ROSI       = (ΔALE − затраты) / затраты                        
 {"method_version": "FIN-1.0", "currency": "KZT",
  "annual_frequency": "3", "annual_frequency_source": "risk_likelihood_scale", "risk_id": "…",
  "baseline_loss_kzt": "…", "treated_loss_kzt": "…", "loss_reduction_kzt": "…",
- "baseline_ale_kzt": "…", "treated_ale_kzt": "…", "ale_reduction_kzt": "…",
- "implementation_cost_kzt": "…", "annual_maintenance_kzt": "…", "first_year_cost_kzt": "…",
- "rosi": "1.2500", "rosi_percent": "125.00", "payback_years": "0.80", "pays_back": true,
+ "baseline_ale_kzt": "…", "treated_ale_kzt": "…", "ale_reduction_kzt": "33750000.00",
+ "implementation_cost_kzt": "12000000.00", "annual_maintenance_kzt": "3000000.00", "first_year_cost_kzt": "15000000.00",
+ "rosi": "1.2500", "rosi_percent": "125.00", "payback_years": "0.39", "pays_back": true,
  "notes": []}
 ```
 
@@ -241,6 +261,9 @@ ROSI       = (ΔALE − затраты) / затраты                        
 | `control_costs_not_set` | Стоимость мер не задана — ROSI не рассчитан. |
 | `partial_control_costs` | Задана только часть стоимости мер. |
 | `not_paying_back` | Не окупается: снижение ALE не покрывает обслуживание. |
+
+Коды ошибок API: `financials.version_conflict`, `financials.model_archived` (409),
+`comparison.risk_not_found` (404), `comparison.risk_not_assessed` (409).
 
 ## 7. Что вне FIN-1.0
 

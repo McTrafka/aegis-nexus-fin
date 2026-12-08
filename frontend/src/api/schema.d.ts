@@ -211,7 +211,7 @@ export interface components {
       rosi?: string | null;
       rosi_percent?: string | null;
       payback_years?: string | null;
-      pays_back?: boolean;
+      pays_back?: boolean | null;
       notes?: (string)[];
       [key: string]: unknown;
     };
@@ -810,7 +810,7 @@ export interface components {
       control_set_id: string;
       implementation_cost_kzt?: string | null;
       annual_maintenance_kzt?: string | null;
-      is_synthetic?: boolean;
+      is_synthetic?: boolean | null;
       row_version?: number | null;
       [key: string]: unknown;
     };
@@ -836,7 +836,7 @@ export interface components {
       data_loss_cost_per_hour_kzt?: string | null;
       incident_fixed_cost_kzt?: string | null;
       rto_breach_penalty_kzt?: string | null;
-      is_synthetic?: boolean;
+      is_synthetic?: boolean | null;
       row_version?: number | null;
       [key: string]: unknown;
     };
@@ -1263,6 +1263,7 @@ export interface components {
       category?: "cyber" | "availability" | "confidentiality" | "integrity" | "third_party" | "compliance" | "operational" | null;
       status?: "identified" | "assessed" | "treatment_planned" | "accepted" | "closed" | null;
       owner_user_id?: string | null;
+      source_run_id?: string | null;
     };
     Role: "Admin" | "Modeler" | "Analyst" | "Viewer";
     RunAccepted: {

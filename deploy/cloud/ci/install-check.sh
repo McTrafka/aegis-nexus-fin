@@ -132,7 +132,7 @@ contains "https: certificate installed" "ok: certificate installed" "$WORK/insta
 contains "https: edge switched" "edge switched to https" "$WORK/install-https.out"
 for line in "edge https / = 200" "edge https /workspace = 200" "edge /api/docs = 404" "edge /api/openapi.json = 404" \
             "http -> https redirect" "HSTS as configured (max-age 0; 0 = no header)" "TLS 1.2 accepted" "TLS 1.1 refused" \
-            "served certificate = edge-tls/current/fullchain.pem" "OpenAPI digest = openapi-0.22.0-working.json (inside the container)" \
+            "served certificate = edge-tls/current/fullchain.pem" "OpenAPI digest = openapi-0.23.0-working.json (inside the container)" \
             "API version 0.16.2-working" "published ports: only aegis-edge (8080/tcp, 8443/tcp)"; do
     contains "https verify: $line" "ok: $line" "$WORK/install-https.out"
 done
