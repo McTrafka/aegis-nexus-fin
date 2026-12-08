@@ -4,6 +4,7 @@
 import type { ExplanationFact } from '../api/types';
 import { isApiError } from '../api/problem';
 import { lazyRecord, t } from '../i18n/core';
+import { formatHours, formatKzt, noteText } from './finance';
 
 const STATE: Record<string, string> = lazyRecord<string>({
   failed: () => t('sim.exStateFailed'),
@@ -61,6 +62,26 @@ export function factSummary(f: ExplanationFact): string {
       });
     case 'service_impact':
       return t('sim.exFactService', { label: f.label ?? t('sim.exNameUnavailable'), impact: num(f.service_impact), avail: num(f.availability) });
+    case 'financial_total': {
+      const v = formatKzt(f.loss_kzt ?? null);
+      const body = f.mode === 'monte_carlo' ? t('fin.factTotalMc', { v }) : t('fin.factTotalDet', { v });
+      return body + (f.complete === false ? t('fin.factPartial') : '') + (f.is_synthetic === true ? t('fin.factSynthetic') : '');
+    }
+    case 'financial_quantile': {
+      const v = formatKzt(f.value === undefined || f.value === null ? null : String(f.value));
+      return f.quantile === 'mean' ? t('fin.factMean', { v }) : t('fin.factQuantile', { q: (f.quantile ?? '').toUpperCase(), v });
+    }
+    case 'service_loss': {
+      const args = { label: f.label ?? t('sim.exNameUnavailable'), v: formatKzt(f.loss_kzt ?? null) };
+      const parts = [f.mode === 'monte_carlo' ? t('fin.factServiceMc', args) : t('fin.factServiceDet', args)];
+      if (f.downtime_hours !== undefined && f.downtime_hours !== null) parts.push(t('fin.factDowntime', { v: formatHours(f.downtime_hours) }));
+      if (f.rto_breached === true) parts.push(t('fin.factRtoBreached'));
+      if (f.unrecovered_to_horizon === true) parts.push(t('fin.factUnrecovered'));
+      if (f.complete === false) parts.push(t('fin.factParamsPartial'));
+      return parts.join('; ');
+    }
+    case 'financial_note':
+      return f.code ? noteText(f.code) : num(f.value);
     default:
       return num(f.value);
   }
