@@ -78,6 +78,7 @@ MAX_FIN_SERVICES = 5
 FIN_TEMPLATES: dict[str, tuple[str, ...]] = {
     **TEMPLATES,
     "financial_total": ("financial_total",),
+    "financial_mean": ("financial_quantile",),
     "financial_typical_and_tail": ("financial_quantile", "financial_quantile"),
     "service_loss": ("service_loss",),
     "financial_note": ("financial_note",),
@@ -123,6 +124,7 @@ statement is one template with the fact_ids it uses:
 - asset_affected: [one asset_impact fact]
 - service_affected: [one service_impact fact]
 - financial_total: [the financial_total fact]
+- financial_mean: [F-FIN-MEAN]
 - financial_typical_and_tail: [a lower, then a higher financial quantile out of F-FIN-P50, F-FIN-P90, F-FIN-P95]
 - service_loss: [one service_loss fact]
 - financial_note: [one financial_note fact]
@@ -299,6 +301,8 @@ def validate_statements(raw: str, facts: list[dict[str, Any]]) -> list[dict[str,
             raise reject("llm_explain.invalid_statement", "low_tail needs F-P05 or F-P10")
         if template == "typical_and_tail" and QUANTILE_ORDER.index(fact_ids[0]) >= QUANTILE_ORDER.index(fact_ids[1]):
             raise reject("llm_explain.invalid_statement", "typical_and_tail needs a lower, then a higher quantile")
+        if template == "financial_mean" and fact_ids[0] != "F-FIN-MEAN":
+            raise reject("llm_explain.invalid_statement", "financial_mean needs F-FIN-MEAN")
         if template == "financial_typical_and_tail" and not (
             all(f in FIN_QUANTILE_ORDER for f in fact_ids)
             and FIN_QUANTILE_ORDER.index(fact_ids[0]) < FIN_QUANTILE_ORDER.index(fact_ids[1])
@@ -335,14 +339,18 @@ def _money(value: Any) -> str:
     number = _decimal(value)
     if number is None:
         return "нет данных"
-    return f"{int(number.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}".replace(",", " ") + " ₸"
+    return f"{int(number.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}".replace(",", "\u00a0") + "\u00a0₸"
 
 
 FIN_QUANTILE_RU = {"F-FIN-P50": "типичный ущерб (p50)", "F-FIN-P90": "неблагоприятный ущерб (p90)",
                    "F-FIN-P95": "тяжёлый ущерб (p95)"}
 
 
-def _render_financial(template: str, facts: list[dict[str, Any]]) -> str:
+def _render_financial(template: str, facts: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]) -> str:
+    if template == "financial_mean":
+        iterations = (by_id.get("F-ITER") or {}).get("value")
+        count = f" по {iterations} итерациям" if iterations is not None else ""
+        return f"Средний ущерб{count} — {_money(facts[0]['value'])}."
     if template == "financial_total":
         fact = facts[0]
         if fact.get("loss_kzt") is None:
@@ -381,7 +389,7 @@ def render(statement: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
     facts = [by_id[f] for f in statement["fact_ids"]]
     template = statement["template"]
     if template in FIN_TEMPLATES and template not in TEMPLATES:
-        return _render_financial(template, facts)
+        return _render_financial(template, facts, by_id)
     if template == "mode_meaning":
         return ("Детерминированный расчёт: последствия при условии, что начальные отказы сценария произошли."
                 if facts[0]["value"] == "deterministic" else

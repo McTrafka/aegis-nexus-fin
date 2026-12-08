@@ -507,6 +507,32 @@ FIN_EXTENDED = {
 }
 
 
+# FIN-5: the LLM explanation facts and templates are widened (enum values and optional fields only)
+EXPLANATION_WIDENED = {"ExplanationFact", "ExplanationStatement"}
+EXPLANATION_NEW_FACT_FIELDS = {"mode", "loss_kzt", "complete", "is_synthetic", "downtime_hours", "rto_breached",
+                               "unrecovered_to_horizon", "code"}
+
+
+def _enum_of(prop: dict) -> list:
+    return prop.get("enum") or next(item["enum"] for item in prop["anyOf"] if "enum" in item)
+
+
+def _assert_explanation_widened(old: dict, new: dict, name: str) -> None:
+    assert set(new.get("required", [])) == set(old.get("required", [])), name
+    added = set(new["properties"]) - set(old["properties"])
+    assert added == (EXPLANATION_NEW_FACT_FIELDS if name == "ExplanationFact" else set()), name
+    for prop, old_prop in old["properties"].items():
+        new_prop = new["properties"][prop]
+        if new_prop == old_prop:
+            continue
+        assert (name, prop) in {("ExplanationFact", "fact_id"), ("ExplanationFact", "kind"), ("ExplanationFact", "quantile"),
+                                ("ExplanationStatement", "template")}, (name, prop)
+        if prop == "fact_id":
+            assert new_prop["pattern"].startswith(old_prop["pattern"][:-2]) and "FIN-" in new_prop["pattern"]
+        else:  # every old enum value is still allowed; new ones were only added
+            assert set(_enum_of(old_prop)) < set(_enum_of(new_prop)), (name, prop)
+
+
 def test_0_23_0_contract_is_additive_over_0_22_0() -> None:
     """0.23.0 (FIN-1.0 phase A) adds the financial parameter routes and schemas; existing operations keep their
     shape (only the comparison reply is now described by a schema) and existing schemas only gain optional fields."""
@@ -529,6 +555,9 @@ def test_0_23_0_contract_is_additive_over_0_22_0() -> None:
     schemas = current["components"]["schemas"]
     assert set(schemas) - set(previous["components"]["schemas"]) == FIN_SCHEMAS
     for name, old in previous["components"]["schemas"].items():
+        if name in EXPLANATION_WIDENED:
+            _assert_explanation_widened(old, schemas[name], name)
+            continue
         if name not in FIN_EXTENDED:
             assert schemas[name] == old, name
             continue

@@ -120,7 +120,7 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
 
 ## 8. Финансовые факты (FIN-5, экспериментально)
 
-Настройка `llm_explain_financial_enabled` (по умолчанию `false`). Выключена или в документе нет блока `financial` —
+Настройка `llm_explain_financial_enabled` (env `AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED`, по умолчанию `false`). Выключена или в документе нет блока `financial` —
 факты, `facts_sha256`, `PROMPT_VERSION` (`explain-prompt-1`), `SYSTEM_PROMPT` и схема вывода не меняются.
 
 Включена и блок есть — режим `explain-prompt-2-fin` (свои системный промпт и enum шаблонов; `prompt_version` в аудите
@@ -130,9 +130,10 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
   для Монте-Карло `F-FIN-MEAN/P50/P90/P95` (`financial_quantile`); до 5 сервисов с наибольшим ущербом
   `F-FIN-SERVICE-NN` (`service_loss`; `label` — имя сервиса, модели не уходит); пометки `F-FIN-NOTE-<code>`
   (`financial_note`, коды FIN-1.0 §6; `data_loss_not_calculated` есть всегда).
-- Шаблоны: `financial_total`, `financial_typical_and_tail` (нижний, затем верхний из P50 < P90 < P95; MEAN не
-  допускается), `service_loss`, `financial_note`; плюс прежние. Не более 8 утверждений.
-- Рендер на сервере: суммы `9 250 000 ₸` (без копеек, `ROUND_HALF_UP`), часы с запятой, тексты пометок — ровно RU-тексты
+- Шаблоны: `financial_total`, `financial_mean` (только `F-FIN-MEAN`), `financial_typical_and_tail` (нижний, затем верхний из P50 < P90 < P95;
+  MEAN не допускается), `service_loss`, `financial_note`; плюс прежние. Не более 8 утверждений.
+- Рендер на сервере: суммы `9 250 000 ₸` (неразрывные пробелы U+00A0, как `Intl ru-RU`) (без копеек, `ROUND_HALF_UP`), часы с запятой, тексты пометок — ровно RU-тексты
   FIN-1.0 §6, при `is_synthetic` в `financial_total` добавляется «(синтетические параметры)». Валидатор fail closed.
-- Ограничение: ответ `ExplanationResult` в опубликованном контракте (шаблоны, `fact_id`, `kind`, поля фактов) закрыт;
-  подключение режима в роутере требует аддитивного расширения контракта (см. PR).
+- Контракт (аддитивно, версия 0.23.0-working не меняется): `ExplanationFact` — расширены `fact_id` (pattern), `kind`,
+  `quantile` (+`mean`) и необязательные поля `mode`, `loss_kzt`, `complete`, `is_synthetic`, `downtime_hours`,
+  `rto_breached`, `unrecovered_to_horizon`, `code`; `ExplanationStatement.template` — +5 шаблонов.

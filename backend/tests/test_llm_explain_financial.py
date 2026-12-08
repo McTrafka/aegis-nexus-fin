@@ -148,11 +148,11 @@ def render_one(facts, template, ids) -> str:
 def test_render_deterministic_templates_exact_strings() -> None:
     facts = fin_facts(det_doc())
     assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == (
-        "Ущерб при условии, что исходные отказы произошли, — 9 350 001 ₸ (синтетические параметры); "
+        "Ущерб при условии, что исходные отказы произошли, — 9 350 001 ₸ (синтетические параметры); "
         "расчёт неполный: часть параметров не задана.")
     assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == (
-        "Сервис «Card payments»: ущерб 9 250 000 ₸, простой 1,5 ч, RTO нарушен.")
-    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-02"]) == f"Сервис «{SECRET}»: ущерб 100 001 ₸, простой 0,25 ч."
+        "Сервис «Card payments»: ущерб 9 250 000 ₸, простой 1,5 ч, RTO нарушен.")
+    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-02"]) == f"Сервис «{SECRET}»: ущерб 100 001 ₸, простой 0,25 ч."
     for code, text in le.FIN_NOTE_TEXTS.items():
         doc = {**DOCUMENT, "financial": {**DET_FIN, "notes": [code]}}
         assert render_one(fin_facts(doc), "financial_note", [f"F-FIN-NOTE-{code}"]) == text
@@ -161,18 +161,18 @@ def test_render_deterministic_templates_exact_strings() -> None:
 
 def test_render_monte_carlo_templates_exact_strings() -> None:
     facts = fin_facts(mc_doc())
-    assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Средний ущерб по итерациям Monte Carlo — 5 000 000 ₸."
+    assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Средний ущерб по итерациям Monte Carlo — 5 000 000 ₸."
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P50", "F-FIN-P95"]) == (
-        "Типичный ущерб (p50) — 4 500 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
+        "Типичный ущерб (p50) — 4 500 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P90", "F-FIN-P95"]) == (
-        "Неблагоприятный ущерб (p90) — 9 000 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
-    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: ущерб 4 000 000 ₸."
+        "Неблагоприятный ущерб (p90) — 9 000 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
+    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: ущерб 4 000 000 ₸."
 
 
 def test_render_total_without_loss_and_money_rounding() -> None:
     facts = fin_facts({**DOCUMENT, "financial": {"mode": "deterministic", "total": {}, "services": [], "notes": []}})
     assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Суммарный ущерб не рассчитан: финансовые параметры не заданы."
-    assert le._money("1234567.50") == "1 234 568 ₸" and le._money("999.49") == "999 ₸" and le._money("0") == "0 ₸"
+    assert le._money("1234567.50") == "1 234 568 ₸" and le._money("999.49") == "999 ₸" and le._money("0") == "0 ₸"
 
 
 # ------------------------------------------------------------------------------------ validation
@@ -213,3 +213,28 @@ def test_unknown_fact_and_wrong_kind_are_rejected() -> None:
     assert reject(facts, answer(("financial_total", ["F-FIN-TOTAL"]), ("financial_total", ["F-FIN-TOTAL"]))) == "llm_explain.invalid_statement"
     assert reject(facts, answer(("no_such_template", ["F-FIN-TOTAL"]))) == "llm_explain.invalid_statement"
     assert reject(facts, "not json") == "llm_explain.invalid_output"
+
+
+def test_financial_mean_template() -> None:
+    facts = fin_facts(mc_doc())
+    assert render_one(facts, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб по 300 итерациям — 5 000 000 ₸."
+    no_iter = [f for f in facts if f["fact_id"] != "F-ITER"]
+    assert render_one(no_iter, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб — 5 000 000 ₸."
+    assert reject(facts, answer(("financial_mean", ["F-FIN-P50"]))) == "llm_explain.invalid_statement"
+    assert validate_statements(answer(("financial_mean", ["F-FIN-MEAN"])), facts)
+
+
+def test_router_models_accept_financial_result_without_error() -> None:
+    from aegis_nexus.routers.llm_explain import ExplanationResult
+
+    for doc in (det_doc(), mc_doc()):
+        facts = fin_facts(doc)
+        ids = [f["fact_id"] for f in facts if f["fact_id"].startswith("F-FIN")]
+        statements = [("financial_total", ["F-FIN-TOTAL"]), ("service_loss", ["F-FIN-SERVICE-01"])]
+        statements += [("financial_note", [i]) for i in ids if "NOTE" in i]
+        if "F-FIN-MEAN" in ids:
+            statements += [("financial_mean", ["F-FIN-MEAN"]), ("financial_typical_and_tail", ["F-FIN-P50", "F-FIN-P95"])]
+        out = explain(facts, base_url="http://ollama:11434", llm_model="m", timeout_seconds=5,
+                      chat=lambda *a, _s=statements, **k: answer(*_s))
+        parsed = ExplanationResult(**out.result)
+        assert parsed.prompt_version == "explain-prompt-2-fin" and len(parsed.facts) == len(facts)
