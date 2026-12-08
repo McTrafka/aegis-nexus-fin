@@ -95,7 +95,11 @@ test('сравнение: экономика мер, ROSI, окупаемост�
   await expect(pg.getByTestId('econ-payback')).toContainText('5,33 года');
   await expect(pg.getByTestId('econ-notes')).toContainText('Частота не задана — принято 1 событие в год.');
   await pg.getByLabel('Частота события для ALE и ROSI').selectOption('manual');
-  await pg.getByLabel('Событий в год').fill('3');
+  const freq = pg.getByLabel('Событий в год');
+  await freq.fill('3');
+  // частота применяется по Enter/blur, а не на каждое нажатие
+  expect(api.comparisonBodies.some((b) => 'annual_frequency' in b)).toBe(false);
+  await freq.press('Enter');
   await expect(pg.getByTestId('econ-rosi')).toContainText('5');
   await expect(pg.getByTestId('econ-payback')).toContainText('0,94 года');
   expect(api.comparisonBodies.at(-1)).toMatchObject({ annual_frequency: '3' });
@@ -105,6 +109,19 @@ test('сравнение: экономика мер, ROSI, окупаемост�
   await expect.poll(() => api.comparisonBodies.at(-1)).toHaveProperty('risk_id');
   expect(api.comparisonBodies.at(-1)).not.toHaveProperty('annual_frequency');
   expect(api.violations).toEqual([]);
+});
+
+test('сравнение: ошибка частоты (риск без оценки) не стирает основное сравнение', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true, riskNotAssessed: true });
+  await pg.goto(`/console/simulation/compare?baseline=${B}&treated=${T}`);
+  await expect(pg.getByTestId('econ')).toBeVisible();
+  await pg.getByLabel('Частота события для ALE и ROSI').selectOption('risk');
+  await pg.getByLabel('Риск', { exact: true }).selectOption({ index: 1 });
+  await expect(pg.getByTestId('freq-error')).toBeVisible();
+  await expect(pg.getByText('Относительное снижение')).toBeVisible();
+  await expect(pg.getByRole('heading', { name: 'Вклад компонентов: без мер и с мерами защиты' })).toBeVisible();
+  await expect(pg.getByTestId('econ')).toHaveCount(0);
+  expect(api.comparisonBodies.some((b) => 'risk_id' in b)).toBe(true);
 });
 
 test('сравнение без финансового блока: пояснение', async ({ page: pg }) => {
@@ -160,6 +177,19 @@ test('параметры сервисов: archived-модель и роль б�
   await pg2.getByRole('tab', { name: /Бизнес-сервисы/ }).click();
   await expect(pg2.getByTestId('svc-fin-row').first().getByLabel(/Потеря выручки/)).toBeDisabled();
   await expect(pg2.getByText('Нет права на правку финансовых параметров')).toBeVisible();
+});
+
+test('наборы мер: 409 — уведомление с кнопкой «Обновить»', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true, finConflict: true });
+  await pg.goto('/console/simulation/controls');
+  const row = pg.getByTestId('cs-fin-row');
+  await row.getByLabel(/Обслуживание/).fill('1');
+  await row.getByRole('button', { name: 'Сохранить' }).click();
+  const notice = pg.getByTestId('fin-conflict');
+  await expect(notice).toContainText('Данные изменил другой пользователь');
+  await notice.getByRole('button', { name: 'Обновить' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(pg.getByTestId('cs-fin-row').getByLabel(/Обслуживание/)).toHaveValue('3000000.00');
 });
 
 test('наборы мер: внедрение и обслуживание сохраняются', async ({ page: pg }) => {

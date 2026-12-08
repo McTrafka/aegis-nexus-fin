@@ -256,6 +256,8 @@ export interface MockOptions {
   finConflict?: boolean;
   /** Модель M в статусе archived. */
   modelArchived?: boolean;
+  /** Сравнение с risk_id отвечает 409 comparison.risk_not_assessed (у риска нет оценки). */
+  riskNotAssessed?: boolean;
 }
 
 // ---------- FIN-1.0 фикстуры (проверены по схемам OpenAPI 0.23.0) ----------
@@ -636,6 +638,7 @@ export async function mockApi(pg: Page, opts: MockOptions = {}) {
     if (p === `/simulation-runs/${B}/export`) return route.fulfill({ status: 200, contentType: 'text/csv', body: 'a,b\r\n1,2\r\n', headers: { 'Content-Disposition': `attachment; filename="run-${B}.csv"` } });
     if (p === '/simulation-comparisons') {
       comparisonBodies.push(body);
+      if (opts.riskNotAssessed && body.risk_id) return json(route, { status: 409, title: 'Conflict', code: 'comparison.risk_not_assessed', detail: 'The risk has no assessment' }, 409);
       return json(route, { baseline_impact_score: 80, treated_impact_score: 60, absolute_reduction: 20, relative_reduction_percent: 25, paired: true, ...(opts.financial ? { financial: comparisonFinancial(body) } : {}) });
     }
     if (p === '/simulation-comparisons/export') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'Content-Disposition': 'attachment; filename="comparison.json"' } });
