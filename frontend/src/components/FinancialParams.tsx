@@ -83,14 +83,14 @@ function ServiceRow({ row, modelId, editable }: { row: ServiceFinancialsRead; mo
   const id = `svc-${row.service_id}`;
   return (
     <tr data-testid="svc-fin-row">
-      <td><span title={row.service_id}>{localizeData(row.name)}</span></td>
-      <td><AmountInput id={`${id}-rev`} label={`${row.name}: ${t('fin.paramRevenuePerHour')}`} value={vals.revenue} onChange={set('revenue')} disabled={!editable} invalid={bad(vals.revenue)} /></td>
-      <td><AmountInput id={`${id}-dl`} label={`${row.name}: ${t('fin.paramDataLossPerHour')}`} value={vals.dataLoss} onChange={set('dataLoss')} disabled={!editable} invalid={bad(vals.dataLoss)} /></td>
-      <td><AmountInput id={`${id}-fix`} label={`${row.name}: ${t('fin.paramIncidentFixed')}`} value={vals.fixed} onChange={set('fixed')} disabled={!editable} invalid={bad(vals.fixed)} /></td>
-      <td><AmountInput id={`${id}-pen`} label={`${row.name}: ${t('fin.paramRtoPenalty')}`} value={vals.penalty} onChange={set('penalty')} disabled={!editable} invalid={bad(vals.penalty)} /></td>
+      <th scope="row"><span title={row.service_id}>{localizeData(row.name)}</span></th>
+      <td><AmountInput id={`${id}-rev`} label={t('fin.paramRevenuePerHour')} value={vals.revenue} onChange={set('revenue')} disabled={!editable} invalid={bad(vals.revenue)} /></td>
+      <td><AmountInput id={`${id}-dl`} label={t('fin.paramDataLossPerHour')} value={vals.dataLoss} onChange={set('dataLoss')} disabled={!editable} invalid={bad(vals.dataLoss)} /></td>
+      <td><AmountInput id={`${id}-fix`} label={t('fin.paramIncidentFixed')} value={vals.fixed} onChange={set('fixed')} disabled={!editable} invalid={bad(vals.fixed)} /></td>
+      <td><AmountInput id={`${id}-pen`} label={t('fin.paramRtoPenalty')} value={vals.penalty} onChange={set('penalty')} disabled={!editable} invalid={bad(vals.penalty)} /></td>
       <td>
         <label className="check">
-          <input type="checkbox" checked={synthetic} disabled={!editable} onChange={(e) => setSynthetic(e.target.checked)} aria-label={`${row.name}: ${t('fin.synthetic')}`} />
+          <input type="checkbox" checked={synthetic} disabled={!editable} onChange={(e) => setSynthetic(e.target.checked)} aria-label={t('fin.synthetic')} />
         </label>
       </td>
       <td>
@@ -191,10 +191,10 @@ function ControlSetForm({ setId, name, data, editable }: { setId: string; name: 
   };
   return (
     <tr data-testid="cs-fin-row">
-      <td>{localizeData(name)}</td>
-      <td><AmountInput id={`cs-${setId}-impl`} label={`${name}: ${t('fin.implCost')}`} value={impl} onChange={setImpl} disabled={!editable} invalid={!parseAmountInput(impl).ok} /></td>
-      <td><AmountInput id={`cs-${setId}-maint`} label={`${name}: ${t('fin.annualMaintenance')}`} value={maint} onChange={setMaint} disabled={!editable} invalid={!parseAmountInput(maint).ok} /></td>
-      <td><input type="checkbox" checked={synthetic} disabled={!editable} onChange={(e) => setSynthetic(e.target.checked)} aria-label={`${name}: ${t('fin.synthetic')}`} /></td>
+      <th scope="row">{localizeData(name)}</th>
+      <td><AmountInput id={`cs-${setId}-impl`} label={t('fin.implCost')} value={impl} onChange={setImpl} disabled={!editable} invalid={!parseAmountInput(impl).ok} /></td>
+      <td><AmountInput id={`cs-${setId}-maint`} label={t('fin.annualMaintenance')} value={maint} onChange={setMaint} disabled={!editable} invalid={!parseAmountInput(maint).ok} /></td>
+      <td><input type="checkbox" checked={synthetic} disabled={!editable} onChange={(e) => setSynthetic(e.target.checked)} aria-label={t('fin.synthetic')} /></td>
       <td>
         {editable && <button type="button" className="btn btn--sm" disabled={save.isPending} onClick={submit}>{t('fin.save')}</button>}
         {err === 'invalid' && <div className="field__error" role="alert">{t('fin.errAmount')}</div>}
@@ -207,8 +207,8 @@ function ControlSetForm({ setId, name, data, editable }: { setId: string; name: 
 
 function ControlSetRow({ setId, name, canRead, editable }: { setId: string; name: string; canRead: boolean; editable: boolean }) {
   const q = useControlSetFinancials(setId, canRead);
-  if (q.isLoading) return <tr><td>{localizeData(name)}</td><td colSpan={4}><Spinner inline /></td></tr>;
-  if (q.error || !q.data) return <tr><td>{localizeData(name)}</td><td colSpan={4}><ErrorPanel error={q.error} onRetry={() => q.refetch()} compact /></td></tr>;
+  if (q.isLoading) return <tr><th scope="row">{localizeData(name)}</th><td colSpan={4}><Spinner inline /></td></tr>;
+  if (q.error || !q.data) return <tr><th scope="row">{localizeData(name)}</th><td colSpan={4}><ErrorPanel error={q.error} onRetry={() => q.refetch()} compact /></td></tr>;
   return <ControlSetForm key={`${setId}-${q.data.row_version ?? 'new'}`} setId={setId} name={name} data={q.data} editable={editable} />;
 }
 
