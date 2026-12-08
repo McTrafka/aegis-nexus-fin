@@ -9,6 +9,7 @@ import { ResultView } from '../components/ResultView';
 import { ServerExport } from '../components/ServerExport';
 import { Card, ConfirmDialog, DateTime, Field, Id, KeyValue, Notice, PageHeader, ProgressBar, Spinner, StatusBadge, statusText } from '../components/ui';
 import { useToast } from '../components/Toast';
+import { extractFinancial } from '../lib/finance';
 import { normalizeCascade, normalizeResult } from '../lib/result';
 import { withComponentNames } from '../lib/runOutcome';
 import { t } from '../i18n/core';
@@ -106,6 +107,8 @@ export function RunDetailPage() {
             isTreated={!!r.control_set_id}
             cascade={steps}
             serviceNames={serviceNames}
+            showFinancial
+            financial={extractFinancial(result.data)}
             exportSlot={can('GET /api/v1/simulation-runs/{run_id}/export') && <ServerExport mutation={exporter} fileBase={`aegis-run-${r.id}`} />}
           />
         ) : null)}
