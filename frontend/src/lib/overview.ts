@@ -345,16 +345,18 @@ export function activeBandBreakdown(
  */
 export function beforeAfterHighBands(
   risks: ReadonlyArray<{ status: string; latest_residual_band?: string | null; latest_inherent_band?: string | null }>,
-): { before: number; after: number; assessed: number } {
+): { before: number; after: number; criticalBefore: number; assessed: number } {
   const hi = (b: string | null | undefined) => b === 'critical' || b === 'high';
   const active = risks.filter((r) => !CLOSED_RISK_STATUSES.has(r.status) && (r.latest_inherent_band || r.latest_residual_band));
   let before = 0;
   let after = 0;
+  let criticalBefore = 0;
   for (const r of active) {
+    if ((r.latest_inherent_band ?? r.latest_residual_band) === 'critical') criticalBefore += 1;
     if (hi(r.latest_inherent_band ?? r.latest_residual_band)) before += 1;
     if (hi(r.latest_residual_band ?? r.latest_inherent_band)) after += 1;
   }
-  return { before, after, assessed: active.length };
+  return { before, after, criticalBefore, assessed: active.length };
 }
 
 /**

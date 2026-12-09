@@ -67,7 +67,7 @@ test('обзор: серверные данные, внимание и рабо�
   await expect(pg.getByText(/моделирует кибератаки на цифровой модели/)).toBeVisible();
 
   // KPI из сводки рисков, журнала запусков и реестра моделей
-  await expect(pg.getByRole('link', { name: /Критические риски\s*1/ })).toHaveAttribute('href', '/console/risks');
+  await expect(pg.getByRole('link', { name: /Критические риски после мер\s*1/ })).toHaveAttribute('href', '/console/risks');
   await expect(pg.getByRole('link', { name: /Открытые меры реагирования\s*3/ })).toContainText('просрочено: 1');
   await expect(pg.getByRole('link', { name: /Запуски моделирования\s*3/ })).toContainText('с ошибкой: 1');
   await expect(pg.getByRole('link', { name: /Опубликованные модели\s*1/ })).toContainText('на проверке: 1');
@@ -172,7 +172,7 @@ test('обзор: отказ сценариев — шаг называет ис
   await expect(step).toContainText('Нет данных');
   await expect(step).not.toContainText('Загрузка…');
   // остальные блоки обзора работают
-  await expect(pg.getByRole('link', { name: /Критические риски\s*1/ })).toBeVisible();
+  await expect(pg.getByRole('link', { name: /Критические риски после мер\s*1/ })).toBeVisible();
   await expect(pg.locator('.attention__row').first()).toContainText('RSK-001');
   await expect(pg.locator('.workflow__step').nth(0)).toContainText('Выполнено');
   await expect(pg.locator('.workflow__step').nth(3)).toContainText('Выполнено');

@@ -181,7 +181,7 @@ export function OverviewPage() {
             tone="coral"
             value={dashboard.data?.by_band.critical ?? (dashboard.data ? 0 : undefined)}
             hint={effect && effect.assessed > 0
-              ? t('sim.ovKpiBeforeAfter', { before: effect.before, after: effect.after, total: effect.assessed })
+              ? t('sim.ovKpiBeforeAfter', { before: effect.before, after: effect.after, criticalBefore: effect.criticalBefore, total: effect.assessed })
               : dashboard.data ? t('sim.ovKpiCriticalHint', { high: dashboard.data.by_band.high ?? 0, total: dashboard.data.total }) : undefined}
             loading={dashboard.isLoading}
             to={ROUTES.risks}
