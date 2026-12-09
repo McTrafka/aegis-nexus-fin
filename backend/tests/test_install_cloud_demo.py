@@ -194,7 +194,7 @@ class Host:
 
     def mutating_docker_calls(self) -> list[str]:
         read_only = ("docker info", "docker compose version", "docker container inspect", "docker image inspect",
-                     "docker inspect")
+                     "docker inspect", "docker network inspect")
         return [c for c in self.calls("docker") if not c.startswith(read_only) and " config " not in f" {c} "]
 
     def install(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -301,6 +301,30 @@ def test_preflight_rejects_a_non_rocky_host(host: Host) -> None:
     (host.tmp / "etc" / "os-release").write_text('ID="ubuntu"\nVERSION_ID="24.04"\n')
     done = host.run("--preflight")
     assert done.returncode == 1 and "FAIL: Rocky Linux 9" in done.output
+
+
+@pytest.mark.parametrize(("os_id", "version"), [("rocky", "9.5"), ("almalinux", "9.4"), ("almalinux", "9")])
+def test_preflight_accepts_rocky_9_and_almalinux_9(host: Host, os_id: str, version: str) -> None:
+    (host.tmp / "etc" / "os-release").write_text(f'NAME="x"\nID="{os_id}"\nVERSION_ID="{version}"\n')
+    before = host.snapshot()
+    done = host.run("--preflight")
+    assert done.returncode == 0, done.output
+    assert "ok: Rocky Linux 9 or AlmaLinux 9" in done.output
+    assert host.snapshot() == before
+
+
+@pytest.mark.parametrize(("os_id", "version"), [
+    ("almalinux", "8.10"), ("rocky", "8.9"), ("almalinux", "90.1"), ("centos", "9"), ("rhel", "9.4"),
+    ("fedora", "40"), ("ubuntu", "24.04"),
+])
+def test_preflight_rejects_other_hosts_with_the_same_checks(host: Host, os_id: str, version: str) -> None:
+    (host.tmp / "etc" / "os-release").write_text(f'ID="{os_id}"\nVERSION_ID="{version}"\n')
+    done = host.run("--preflight")
+    assert done.returncode == 1 and "FAIL: Rocky Linux 9 or AlmaLinux 9" in done.output
+    # AlmaLinux gets no weaker checks than Rocky: SELinux is still required
+    (host.tmp / "etc" / "os-release").write_text('ID="almalinux"\nVERSION_ID="9.4"\n')
+    done = host.run("--preflight", FAKE_SELINUX="Permissive")
+    assert done.returncode == 1 and "FAIL: SELinux Enforcing" in done.output
 
 
 def test_os_release_is_parsed_not_executed(host: Host) -> None:
@@ -1067,3 +1091,430 @@ def test_release_outside_the_local_origin_main_is_a_conflict(host: Host) -> None
     subprocess.run(["git", "-C", str(host.project), "update-ref", "-d", "refs/remotes/origin/main"], check=True)
     done = host.run("--preflight")
     assert done.returncode == 1 and "is not in the local origin/main" in done.output
+
+
+# ------------------------------------------------------------------------- opt-in --enable-llm
+#
+# The default install above stays exactly as it was (4 services, no ollama, explanation off). The
+# add-on runs only on a finished installation, needs the image (by digest) and the weights to have
+# been loaded offline, and never pulls anything.
+
+OLLAMA_IMAGE = "ollama/ollama@sha256:" + "a" * 64
+MODEL_MANIFEST = Path("manifests/registry.ollama.ai/library/qwen2.5/7b-instruct")
+
+
+def load_llm_assets(host: Host, *, weights: bool = True, image: bool = True) -> None:
+    """What the operator transfers offline (docs/llm_draft/RUNBOOK_LINUX.md)."""
+    if weights:
+        models = host.state / "ollama" / "models"
+        (models / "blobs").mkdir(parents=True)
+        (models / MODEL_MANIFEST).parent.mkdir(parents=True)
+        (models / MODEL_MANIFEST).write_text("{}")
+        (models / "blobs" / "sha256-0").write_text("weights")
+    if image:
+        host.edit_state(images={**host.fake_state()["images"], OLLAMA_IMAGE: "sha256:" + "b" * 64})
+
+
+@pytest.fixture()
+def installed(host: Host) -> Host:
+    host.install()
+    return host
+
+
+def enable_llm(host: Host, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return host.run("--enable-llm", *args, **{"AEGIS_OLLAMA_IMAGE": OLLAMA_IMAGE, **env})
+
+
+def test_default_install_never_touches_the_llm(installed: Host) -> None:
+    assert "AEGIS_OLLAMA_IMAGE" not in (installed.project / ".env").read_text()
+    assert "llm" not in installed.install_state() and "llm_image" not in installed.install_state()
+    assert not any("compose.cloud-llm.yaml" in c for c in installed.calls())
+    assert "aegis-ollama" not in installed.fake_state()["containers"]
+    done = installed.run("--verify")
+    assert done.returncode == 0 and "ok: aegis-ollama absent" in done.output and "LLM:" not in done.output
+
+
+def test_llm_addon_refuses_a_fresh_host_and_changes_nothing(host: Host) -> None:
+    before = host.snapshot()
+    done = enable_llm(host, "--preflight")
+    assert done.returncode == 1 and "FAIL: add-on: the installation of" in done.output
+    assert host.snapshot() == before and host.mutating_docker_calls() == []
+    done = enable_llm(host)
+    assert done.returncode != 0 and "preflight failed; nothing was changed" in done.output
+    assert not host.project.exists()
+
+
+@pytest.mark.parametrize("image", [
+    "ollama/ollama:latest", "ollama/ollama:0.5.1", "ollama/ollama@sha256:abc", "ollama/ollama@sha256:" + "A" * 64,
+    "ollama/ollama@sha256:" + "a" * 64 + ";id", "Ollama/ollama@sha256:" + "a" * 64,
+])
+def test_llm_addon_needs_an_image_pinned_by_digest(installed: Host, image: str) -> None:
+    load_llm_assets(installed)
+    done = enable_llm(installed, "--preflight", AEGIS_OLLAMA_IMAGE=image)
+    assert done.returncode != 0 and "must be pinned by digest" in done.output
+    assert "llm" not in installed.install_state()
+
+
+def test_llm_addon_preflight_reports_each_missing_asset(installed: Host) -> None:
+    done = enable_llm(installed, "--preflight", AEGIS_OLLAMA_IMAGE="")
+    assert done.returncode == 1 and re.search(r"FAIL: LLM: AEGIS_OLLAMA_IMAGE is pinned by digest", done.output)
+    done = enable_llm(installed, "--preflight")                   # image named, but neither loaded nor weights present
+    assert done.returncode == 1
+    assert re.search(r"FAIL: LLM: image \S+ is present locally", done.output)
+    assert re.search(r"FAIL: LLM: weights in \S+ hold blobs and the manifest of qwen2.5:7b-instruct", done.output)
+    load_llm_assets(installed, weights=False)                     # image only
+    done = enable_llm(installed, "--preflight")
+    assert done.returncode == 1 and "FAIL: LLM: weights in" in done.output and "present locally" in done.output
+    assert "FAIL: LLM: image" not in done.output
+
+
+def test_llm_addon_refuses_incomplete_or_linked_weights(installed: Host) -> None:
+    load_llm_assets(installed, weights=False)
+    models = installed.state / "ollama" / "models"
+    (models / "blobs").mkdir(parents=True)                         # blobs but no manifest of the model
+    assert "FAIL: LLM: weights in" in enable_llm(installed, "--preflight").output
+    (models / MODEL_MANIFEST).parent.mkdir(parents=True)
+    (models / MODEL_MANIFEST).write_text("{}")                     # manifest but no blob
+    assert "FAIL: LLM: weights in" in enable_llm(installed, "--preflight").output
+    (models / "blobs" / "sha256-0").write_text("w")
+    assert enable_llm(installed, "--preflight").returncode == 0
+    elsewhere = installed.tmp / "elsewhere"
+    models.rename(elsewhere)
+    models.symlink_to(elsewhere)                                   # the weights directory must be a real directory
+    assert "FAIL: LLM: weights in" in enable_llm(installed, "--preflight").output
+
+
+def test_llm_addon_preflight_and_dry_run_change_nothing(installed: Host) -> None:
+    load_llm_assets(installed)
+    before = installed.snapshot()
+    done = enable_llm(installed, "--preflight")
+    assert done.returncode == 0, done.output
+    assert "ok: LLM: compose config with compose.cloud-llm.yaml" in done.output
+    done = enable_llm(installed, "--dry-run")
+    assert done.returncode == 0, done.output
+    for part in ("--- add-on --enable-llm", "compose.cloud-llm.yaml", "6 CPUs, 12 GiB, OLLAMA_KEEP_ALIVE=24h",
+                 "AEGIS_LLM_EXPLAIN_ENABLED=true", "AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED=true",
+                 "AEGIS_LLM_TIMEOUT_SECONDS=300", "no pull"):
+        assert part in done.output, part
+    assert installed.snapshot() == before and installed.mutating_docker_calls() == []
+    assert "llm" not in installed.install_state()
+
+
+def test_llm_addon_enables_the_explanation_and_verifies_it(installed: Host) -> None:
+    load_llm_assets(installed)
+    secrets, api_image = installed.secrets(), installed.fake_state()["containers"]["aegis-api"]["image"]
+    done = enable_llm(installed)
+    assert done.returncode == 0, done.output[-4000:]
+    assert "ADD-ON COMPLETE" in done.output and "VERIFY: all checks passed" in done.output
+    st = installed.fake_state()
+    assert st["containers"]["aegis-ollama"]["running"] is True and st["containers"]["aegis-ollama"]["tag"] == OLLAMA_IMAGE
+    assert st["containers"]["aegis-api"]["llm"] is True and st["containers"]["aegis-api"]["image"] == api_image
+    assert st["events"].count("llm-warm-up") == 1 and "egress-probe" in st["events"]
+    assert st["events"].index("up ollama") < st["events"].index("up api recreate")   # model server first, then the switch
+    assert (installed.project / ".env").read_text().count(f"AEGIS_OLLAMA_IMAGE={OLLAMA_IMAGE}\n") == 1
+    assert stat.S_IMODE((installed.project / ".env").stat().st_mode) == 0o600
+    recorded = installed.install_state()
+    assert recorded["llm"] == "enabled" and recorded["llm_image"] == OLLAMA_IMAGE
+    assert installed.secrets() == secrets
+    # the cloud stack with exactly one more file; never the LAN overlays
+    compose_calls = [c for c in installed.calls("docker compose") if " -f " in c]
+    assert any("compose.cloud-llm.yaml" in c for c in compose_calls)
+    assert all("compose.cloud.yaml" in c for c in compose_calls)
+    assert not any("compose.worker.yaml" in c or " compose.llm.yaml" in c or "/compose.llm.yaml" in c for c in installed.calls())
+    # what the checks proved
+    for check in ("ok: LLM: aegis-ollama on aegis-internal only", "ok: LLM: aegis-internal is an internal network",
+                  "ok: LLM: no egress from aegis-internal", "ok: LLM: explanation on",
+                  "ok: LLM: API settings: local endpoint accepted", "ok: LLM: the API sees qwen2.5:7b-instruct",
+                  "ok: LLM: explanation route mounted", "ok: aegis-ollama healthy, restarts 0",
+                  "ok: API cookies Secure", "ok: API version 0.16.2-working", "ok: OpenAPI digest = ",
+                  "ok: LLM draft off", "ok: published ports: only aegis-edge"):
+        assert check in done.output, check
+    assert "ok: aegis-ml-worker absent" in done.output
+    _assert_no_secret_in(installed.logs_text() + done.output, installed)
+
+
+def test_llm_addon_is_idempotent_and_survives_a_plain_rerun(installed: Host) -> None:
+    load_llm_assets(installed)
+    assert enable_llm(installed).returncode == 0
+    env = (installed.project / ".env").read_bytes()
+    again = enable_llm(installed)
+    assert again.returncode == 0, again.output[-3000:]
+    assert (installed.project / ".env").read_bytes() == env
+    # the plain installer (no image in its environment) reads the recorded one and keeps the overlay
+    plain = installed.install()
+    assert "install kind: installed" in plain.output and "LLM: aegis-ollama on aegis-internal only" in plain.output
+    assert installed.fake_state()["containers"]["aegis-ollama"]["running"] is True
+    assert installed.run("--verify").returncode == 0
+    # another image is not silently adopted
+    other = "ollama/ollama@sha256:" + "c" * 64
+    load_llm_assets(installed, weights=False)
+    installed.edit_state(images={**installed.fake_state()["images"], other: "sha256:" + "d" * 64})
+    done = enable_llm(installed, AEGIS_OLLAMA_IMAGE=other)
+    assert done.returncode != 0 and "an image change is not done by this installer" in done.output
+
+
+@pytest.mark.parametrize(("fail", "message"), [
+    ("unhealthy:aegis-ollama", "aegis-ollama is not healthy"),
+    ("model-missing", "does not list qwen2.5:7b-instruct"),
+    ("warm-up", "the model did not answer within 280 s"),
+    ("up:ollama", ""),
+])
+def test_llm_addon_failure_stops_the_new_container_and_records_nothing(installed: Host, fail: str, message: str) -> None:
+    load_llm_assets(installed)
+    done = enable_llm(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0 and message in done.output and "diagnostic log:" in done.output
+    assert "llm" not in installed.install_state()                 # not recorded: nothing claims the LLM is on
+    st = installed.fake_state()
+    assert not st["containers"].get("aegis-ollama", {}).get("running", False)   # started by this run, so stopped again
+    assert st["containers"]["aegis-api"]["running"] is True       # the installed stack keeps running
+
+
+@pytest.mark.parametrize(("fail", "failed"), [
+    ("egress", "LLM: no egress from aegis-internal"),
+    ("network-open", "LLM: aegis-internal is an internal network"),
+    ("on-wan:aegis-ollama", "LLM: aegis-ollama on aegis-internal only"),
+    ("explain-env-off", "LLM: explanation on"),
+    ("explain-settings", "LLM: API settings"),
+    ("route-missing", "LLM: explanation route mounted"),
+])
+def test_llm_addon_verification_failures_are_reported(installed: Host, fail: str, failed: str) -> None:
+    load_llm_assets(installed)
+    done = enable_llm(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0 and "post-change verification failed" in done.output
+    assert re.search(r"FAIL: .*" + re.escape(failed), done.output), done.output[-3000:]
+
+
+@pytest.mark.parametrize("fail", ["cookie-insecure", "openapi"])
+def test_llm_addon_refuses_to_build_on_a_drifted_installation(installed: Host, fail: str) -> None:
+    load_llm_assets(installed)
+    done = enable_llm(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0 and "does not verify before the change; nothing was changed" in done.output
+    assert "aegis-ollama" not in installed.fake_state()["containers"] and "llm" not in installed.install_state()
+    assert "AEGIS_OLLAMA_IMAGE" not in (installed.project / ".env").read_text()
+
+
+def test_verify_with_enable_llm_requires_the_recorded_mode(installed: Host) -> None:
+    done = enable_llm(installed, "--verify")
+    assert done.returncode == 1 and "FAIL: LLM mode is enabled" in done.output
+    load_llm_assets(installed)
+    assert enable_llm(installed).returncode == 0
+    assert enable_llm(installed, "--verify").returncode == 0
+
+
+def test_llm_addon_does_not_combine_with_certificate_or_ssh_steps(installed: Host) -> None:
+    for extra in (["--issue-certificate"], ["--harden-ssh"]):
+        done = enable_llm(installed, *extra, AEGIS_ACME_EMAIL="ops@example.org")
+        assert done.returncode != 0 and "do not combine" in done.output
+    assert not [c for c in installed.calls("certbot")]
+
+
+def test_llm_overlay_cannot_leak_into_the_default_compose_calls(installed: Host) -> None:
+    load_llm_assets(installed)
+    before = len(installed.calls())
+    assert installed.run("--preflight").returncode == 0           # default flags: nothing about the LLM
+    assert not any("cloud-llm" in c for c in installed.calls()[before:])
+
+
+# ------------------------------------------------------------------------- opt-in --enable-worker / --enable-training
+#
+# The activation script (scripts/v14_6b_worker_activate.sh) needs a real PostgreSQL and root; here a
+# double (fixtures/cloud_install/activate_stub.sh) stands in for it in test mode and logs which compose
+# stack it was told to use. The script itself is checked for the cloud stack in test_v14_6b_worker_activate.py.
+
+ACTIVATE_STUB = ROOT / "backend" / "tests" / "fixtures" / "cloud_install" / "activate_stub.sh"
+
+
+def enable_worker(host: Host, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return host.run("--enable-worker", *args, **{"AEGIS_TEST_ACTIVATE_SCRIPT": str(ACTIVATE_STUB), **env})
+
+
+def activate_calls(host: Host) -> list[str]:
+    return host.calls("activate")
+
+
+def test_default_install_never_touches_the_worker(installed: Host) -> None:
+    env = (installed.project / ".env").read_text().splitlines()
+    assert "AEGIS_ML_WORKER_ENABLED=false" in env and "AEGIS_ML_SPLIT_KEY_ID=" in env
+    assert not any(line.startswith("AEGIS_ML_EXTERNAL_TRAINING_ENABLED") for line in env)
+    assert not (installed.project / "secrets" / "worker_db_password").exists()
+    assert not (installed.project / "secrets" / "ml_split_key").exists()
+    assert "worker" not in installed.install_state() and "training" not in installed.install_state()
+    assert not any("compose.cloud-worker.yaml" in c or "--profile" in c for c in installed.calls())
+    assert "aegis-ml-worker" not in installed.fake_state()["containers"]
+    done = installed.run("--verify")
+    assert done.returncode == 0 and "ok: aegis-ml-worker absent" in done.output
+    assert "ok: worker off (AEGIS_ML_WORKER_ENABLED=false)" in done.output
+
+
+def test_worker_addon_refuses_a_fresh_host_and_training_without_the_worker(host: Host) -> None:
+    done = enable_worker(host, "--preflight")
+    assert done.returncode == 1 and "FAIL: add-on: the installation of" in done.output
+    assert not host.project.exists()
+    host.install()
+    done = host.run("--enable-training", "--preflight")
+    assert done.returncode == 1 and "FAIL: training: --enable-training needs the worker" in done.output
+    done = host.run("--enable-training")
+    assert done.returncode != 0 and "preflight failed; nothing was changed" in done.output
+    assert "training" not in host.install_state()
+
+
+def test_worker_addon_preflight_and_dry_run_change_nothing(installed: Host) -> None:
+    before = installed.snapshot()
+    done = enable_worker(installed, "--enable-training", "--preflight")
+    assert done.returncode == 0, done.output
+    assert "ok: worker: release files" in done.output
+    assert "info: the worker secrets do not exist yet" in done.output
+    done = enable_worker(installed, "--enable-training", "--dry-run")
+    assert done.returncode == 0, done.output
+    for part in ("--- add-on --enable-worker", "AEGIS_ACTIVATE_STACK=cloud", "compose.cloud-worker.yaml",
+                 "always behind compose.cloud.yaml", "--start-worker", "--- add-on --enable-training",
+                 "aegis_set_external_training", "NOT done here: the experimental_ml grant"):
+        assert part in done.output, part
+    assert installed.snapshot() == before and installed.mutating_docker_calls() == [] and activate_calls(installed) == []
+    assert "worker" not in installed.install_state()
+
+
+def test_worker_addon_enables_prepare_worker_on_the_cloud_stack_only(installed: Host) -> None:
+    secrets = installed.secrets()
+    done = enable_worker(installed)
+    assert done.returncode == 0, done.output[-4000:]
+    assert "ADD-ON COMPLETE" in done.output and "VERIFY: all checks passed" in done.output
+    # the activation script ran in order, always told to use the cloud stack
+    calls = activate_calls(installed)
+    assert [c.split(" stack=")[0] for c in calls] == ["activate --prepare", "activate --enable", "activate --enable --start-worker"]
+    assert all(" stack=cloud " in c for c in calls)
+    st = installed.fake_state()
+    assert st["containers"]["aegis-ml-worker"]["running"] is True and st["worker_login"] is True
+    env = (installed.project / ".env").read_text().splitlines()
+    assert "AEGIS_ML_WORKER_ENABLED=true" in env
+    key_id = next(line.split("=", 1)[1] for line in env if line.startswith("AEGIS_ML_SPLIT_KEY_ID="))
+    assert re.fullmatch(r"[0-9a-f]{64}", key_id)
+    recorded = installed.install_state()
+    assert recorded["worker"] == "enabled" and recorded["worker_split_key_id"] == key_id and "training" not in recorded
+    # the three base secrets are untouched; the two worker secrets are 0400
+    assert installed.secrets() == secrets
+    for name in ("worker_db_password", "ml_split_key"):
+        assert stat.S_IMODE((installed.project / "secrets" / name).stat().st_mode) == 0o400
+    # every compose call that knows the worker also knows the cloud overlay, loaded after it (no LAN port, no insecure cookie)
+    worker_calls = [c for c in installed.calls("docker compose") if "compose.worker.yaml" in c]
+    assert worker_calls
+    for call in worker_calls:
+        assert call.index("compose.worker.yaml") < call.index("compose.cloud.yaml") < call.index("compose.cloud-worker.yaml"), call
+    assert not [c for c in installed.calls("docker compose") if " -f " in c and "compose.cloud.yaml" not in c]
+    assert st["containers"]["aegis-api"]["worker_flag"] == "true"
+    for check in ("ok: aegis-ml-worker healthy, restarts 0", "ok: worker: aegis-ml-worker on aegis-internal only",
+                  "ok: worker: no egress from aegis-internal", "ok: worker: API enabled (AEGIS_ML_WORKER_ENABLED=true)",
+                  "ok: worker: aegis_worker may log in", "ok: worker: the split key is not mounted into the API",
+                  "ok: worker: secrets worker_db_password and ml_split_key are 0400", "ok: training off",
+                  "ok: API cookies Secure", "ok: published ports: only aegis-edge", "ok: API version 0.16.2-working"):
+        assert check in done.output, check
+    assert "ok: LLM:" not in done.output                           # the LLM stays off unless asked for
+    for name in ("worker_db_password", "ml_split_key"):
+        value = (installed.project / "secrets" / name).read_text().strip()
+        assert value not in installed.logs_text() + done.output, name
+    _assert_no_secret_in(installed.logs_text() + done.output, installed)
+
+
+def test_worker_addon_is_idempotent_and_survives_a_plain_rerun(installed: Host) -> None:
+    assert enable_worker(installed).returncode == 0
+    env, calls = (installed.project / ".env").read_bytes(), len(activate_calls(installed))
+    again = enable_worker(installed)
+    assert again.returncode == 0, again.output[-3000:]
+    assert len(activate_calls(installed)) == calls                 # nothing was prepared, enabled or started twice
+    assert (installed.project / ".env").read_bytes() == env
+    plain = installed.install()                                    # the plain installer keeps the worker overlay and its .env
+    assert "install kind: installed" in plain.output and "ok: worker: aegis-ml-worker on aegis-internal only" in plain.output
+    assert "security checks v14_6b1, v14_6b2 and release checks v14_6b passed (worker LOGIN, any number of prepare jobs)" in plain.output
+    assert enable_worker(installed, "--verify").returncode == 0
+    assert installed.run("--verify").returncode == 0
+
+
+@pytest.mark.parametrize(("fail", "message"), [
+    ("activate:--prepare", "worker activation (--prepare) failed; nothing is enabled"),
+    ("activate:--enable", "worker activation (--enable) failed; the script restored the disabled state"),
+])
+def test_worker_addon_failure_in_activation_records_nothing(installed: Host, fail: str, message: str) -> None:
+    done = enable_worker(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0 and message in done.output and "diagnostic log:" in done.output
+    assert "worker" not in installed.install_state()
+    assert "aegis-ml-worker" not in installed.fake_state()["containers"]
+
+
+def test_worker_addon_resumes_after_a_failed_worker_start(installed: Host) -> None:
+    done = enable_worker(installed, FAKE_FAIL="activate:--enable --start-worker")
+    assert done.returncode != 0 and "starting aegis-ml-worker failed" in done.output
+    assert "worker" not in installed.install_state()
+    assert "AEGIS_ML_WORKER_ENABLED=true" in (installed.project / ".env").read_text().splitlines()   # the API is already enabled
+    # a plain run refuses to continue silently: the flag in .env is not the default one
+    plain = installed.run()
+    assert plain.returncode != 0 and "AEGIS_ML_WORKER_ENABLED is 'true', expected 'false'" in plain.output
+    done = enable_worker(installed)
+    assert done.returncode == 0, done.output[-3000:]
+    assert "resuming --enable-worker" in done.output
+    assert [c.split(" stack=")[0] for c in activate_calls(installed)] == [
+        "activate --prepare", "activate --enable", "activate --enable --start-worker", "activate --enable --start-worker"]
+    assert installed.install_state()["worker"] == "enabled"
+
+
+@pytest.mark.parametrize(("fail", "failed"), [
+    ("egress", "worker: no egress from aegis-internal"),
+    ("on-wan:aegis-ml-worker", "worker: aegis-ml-worker on aegis-internal only"),
+    ("worker-nologin", "worker: aegis_worker may log in"),
+    ("split-key-in-api", "worker: the split key is not mounted into the API"),
+    ("unhealthy:aegis-ml-worker", "aegis-ml-worker is not healthy"),
+])
+def test_worker_addon_verification_failures_are_reported(installed: Host, fail: str, failed: str) -> None:
+    done = enable_worker(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0
+    assert re.search(r"(FAIL: .*|STOP \[.*\]: .*)" + re.escape(failed), done.output), done.output[-3000:]
+
+
+def test_worker_and_llm_together_use_both_overlays_in_order(installed: Host) -> None:
+    load_llm_assets(installed)
+    done = installed.run("--enable-llm", "--enable-worker", AEGIS_OLLAMA_IMAGE=OLLAMA_IMAGE,
+                         AEGIS_TEST_ACTIVATE_SCRIPT=str(ACTIVATE_STUB))
+    assert done.returncode == 0, done.output[-4000:]
+    state = installed.install_state()
+    assert state["llm"] == "enabled" and state["worker"] == "enabled"
+    assert all(" llm=1 " in c for c in activate_calls(installed))   # the activation script keeps the LLM overlay
+    calls = [c for c in installed.calls("docker compose") if "compose.cloud-worker.yaml" in c and "compose.cloud-llm.yaml" in c]
+    assert calls and all(c.index("compose.cloud-worker.yaml") < c.index("compose.cloud-llm.yaml") for c in calls)
+    st = installed.fake_state()
+    assert st["containers"]["aegis-api"]["llm"] is True and st["containers"]["aegis-api"]["worker_flag"] == "true"
+
+
+def test_training_addon_switches_flag_and_database_on_and_leaves_the_grant_to_the_operator(installed: Host) -> None:
+    assert enable_worker(installed).returncode == 0
+    done = installed.run("--enable-training")
+    assert done.returncode == 0, done.output[-4000:]
+    st = installed.fake_state()
+    assert st["training_switch"] is True and "training-switch-on" in st["events"]
+    assert "AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true" in (installed.project / ".env").read_text().splitlines()
+    assert installed.install_state()["training"] == "enabled"
+    assert st["containers"]["aegis-api"]["training_flag"] == "true" and st["containers"]["aegis-ml-worker"]["training_flag"] == "true"
+    for check in ("ok: training: server flag on for the API and the worker", "ok: training: the worker carries the same flag",
+                  "ok: training: database switch on", "ok: worker: aegis-ml-worker on aegis-internal only",
+                  "ok: worker: no egress from aegis-internal", "ok: API cookies Secure"):
+        assert check in done.output, check
+    assert "experimental_ml grant is still to be given by the operator" in done.output
+    assert not any("aegis_grant_dataset_use" in c for c in installed.calls())   # the installer never grants the right
+    # a plain re-run: the v14_6b checks assert ml_training_run = 0 and are skipped with a warning
+    plain = installed.install()
+    assert "the v14_6b security checks (ml_training_run = 0) are skipped" in plain.output
+    assert installed.run("--verify").returncode == 0
+    # asking for both together again is harmless
+    again = installed.run("--enable-worker", "--enable-training", AEGIS_TEST_ACTIVATE_SCRIPT=str(ACTIVATE_STUB))
+    assert again.returncode == 0, again.output[-3000:]
+
+
+def test_training_addon_failure_keeps_it_unrecorded(installed: Host) -> None:
+    assert enable_worker(installed).returncode == 0
+    done = installed.run("--enable-training", FAKE_FAIL="training-switch")
+    assert done.returncode != 0 and "did not enable the database switch" in done.output
+    assert "training" not in installed.install_state()
+
+
+def test_worker_addons_do_not_combine_with_certificate_or_ssh_steps(installed: Host) -> None:
+    for flag in ("--enable-worker", "--enable-training"):
+        done = installed.run(flag, "--harden-ssh")
+        assert done.returncode != 0 and "do not combine" in done.output

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AEGIS NEXUS — fresh install of the cloud demo on Rocky Linux 9 x86_64 (README_DEPLOY_CLOUD_DEMO.md).
+# AEGIS NEXUS — fresh install of the cloud demo on Rocky Linux 9 or AlmaLinux 9 x86_64 (README_DEPLOY_CLOUD_DEMO.md).
 #
 #   AEGIS_RELEASE_COMMIT=<40-hex> AEGIS_PUBLIC_HOSTNAME=<fqdn> AEGIS_EXPECTED_PUBLIC_IP=<ipv4> \
 #       bash install_cloud_demo.sh --preflight            # read-only checks
@@ -8,11 +8,19 @@
 #   ... AEGIS_ACME_EMAIL=<email> bash install_cloud_demo.sh --issue-certificate [--acme-staging]
 #   ... bash install_cloud_demo.sh --verify               # read-only post-install checks
 #   optional: --harden-ssh (sshd drop-in: keys only; reload, never restart)
+#   opt-in, on a finished installation of the same release (combine with --preflight, --dry-run
+#   or --verify to check without changing anything):
+#   ... AEGIS_OLLAMA_IMAGE=<repo@sha256:digest> bash install_cloud_demo.sh --enable-llm
+#                                                         # local AI explanation (CPU, offline weights)
+#   ... bash install_cloud_demo.sh --enable-worker        # ML prepare worker (internal network, no egress)
+#   ... bash install_cloud_demo.sh --enable-worker --enable-training   # + experimental training switch
 #
 # Stack: PostgreSQL 17, API 0.16.2-working, frontend 0.12.1-working, migrations 0001-0018, the
 # cloud overlay (compose.cloud.yaml) with the edge proxy as the only published service (80/443).
-# The prepare worker and the LLM draft stay off; compose.worker.yaml and compose.llm.yaml are
-# never used. Secrets are generated once into files (0600), never passed as arguments, never
+# By default the prepare worker, the LLM draft and the AI explanation stay off; compose.llm.yaml is
+# never used (--enable-llm adds compose.cloud-llm.yaml; --enable-worker adds compose.worker.yaml and
+# compose.cloud-worker.yaml, both only on the internal network, always behind compose.cloud.yaml).
+# Secrets are generated once into files (0600), never passed as arguments, never
 # printed. A re-run converges to the same state and STOPS on any drift (commit, migrations,
 # configuration, units, firewall rich rules) instead of silently "fixing" it.
 set -Eeuo pipefail
@@ -37,8 +45,13 @@ readonly TIMER_UNIT="aegis-certbot-renew.timer"
 readonly SERVICE_UNIT="aegis-certbot-renew.service"
 readonly SSH_DROPIN="01-aegis-cloud-demo.conf"
 readonly CONTAINERS=(aegis-postgres aegis-api aegis-frontend aegis-edge)
-readonly FORBIDDEN_CONTAINERS=(aegis-ml-worker aegis-ollama)
 readonly SECRETS=(postgres_admin_password app_db_password ml_fingerprint_key)
+# Opt-in extras (--enable-llm): the container and the model that compose.cloud-llm.yaml runs.
+readonly OLLAMA_CONTAINER="aegis-ollama"
+readonly WORKER_CONTAINER="aegis-ml-worker"
+readonly OLLAMA_MODEL="qwen2.5:7b-instruct"
+readonly OLLAMA_MODEL_MANIFEST="manifests/registry.ollama.ai/library/qwen2.5/7b-instruct"
+readonly ALL_KNOWN_CONTAINERS=(aegis-postgres aegis-api aegis-frontend aegis-edge aegis-ml-worker aegis-ollama)
 
 # Migrations, strictly in this order: file | marker | sha256 of the file at the release.
 # marker "v:<version>" = row in schema_migrations; "t:<table>" = the file registers nothing
@@ -72,6 +85,7 @@ HOST="${AEGIS_PUBLIC_HOSTNAME:-}"
 EXPECTED_IP="${AEGIS_EXPECTED_PUBLIC_IP:-}"
 ACME_EMAIL="${AEGIS_ACME_EMAIL:-}"
 REPO_URL="${AEGIS_REPO_URL:-https://github.com/McTrafka/aegis-nexus.git}"
+OLLAMA_IMAGE="${AEGIS_OLLAMA_IMAGE:-}"
 
 # Paths. The production values are fixed by the base compose files (absolute bind mounts under
 # /opt/aegis-nexus and /var/lib/aegis-nexus); other values are accepted only in test mode.
@@ -92,8 +106,11 @@ MODE=install
 ISSUE_CERT=0
 ACME_STAGING=0
 HARDEN_SSH=0
+ENABLE_LLM=0
+ENABLE_WORKER=0
+ENABLE_TRAINING=0
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -E/p' "$0" | sed -n '/^#/p' | sed 's/^# \{0,1\}//'; }
 
 while (( $# )); do
     case "$1" in
@@ -103,11 +120,16 @@ while (( $# )); do
         --issue-certificate) ISSUE_CERT=1 ;;
         --acme-staging) ACME_STAGING=1 ;;
         --harden-ssh) HARDEN_SSH=1 ;;
+        --enable-llm) ENABLE_LLM=1 ;;
+        --enable-worker) ENABLE_WORKER=1 ;;
+        --enable-training) ENABLE_TRAINING=1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "ERROR: unknown argument: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
 done
+# An add-on flag alone changes a finished installation; with --preflight/--dry-run/--verify it only checks.
+if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )) && [[ "$MODE" == install ]]; then MODE=addon; fi
 
 # ------------------------------------------------------------------------------ output
 LOG_FILE=""
@@ -146,6 +168,8 @@ valid_repo_url() {
         && [[ "$1" != *..* ]]
 }
 valid_path() { [[ "$1" =~ ^/[A-Za-z0-9._/-]+$ && "$1" != *..* && "$1" != */ ]]; }
+# An image reference pinned by digest: repository[:tag]@sha256:<64 hex>. A bare tag is refused.
+valid_ollama_image() { [[ "$1" =~ ^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[0-9a-f]{64}$ ]]; }
 
 validate_parameters() {
     valid_commit "$RELEASE" || fail "AEGIS_RELEASE_COMMIT must be a full 40-character lowercase commit SHA"
@@ -158,6 +182,12 @@ validate_parameters() {
         valid_email "$ACME_EMAIL" || fail "AEGIS_ACME_EMAIL is not a plain e-mail address"
     fi
     (( ACME_STAGING == 0 || ISSUE_CERT == 1 )) || fail "--acme-staging is only meaningful with --issue-certificate"
+    if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )); then
+        (( ! ISSUE_CERT && ! HARDEN_SSH )) \
+            || fail "--enable-llm/--enable-worker/--enable-training do not combine with --issue-certificate or --harden-ssh (run them separately)"
+    fi
+    [[ -z "$OLLAMA_IMAGE" ]] || ! (( ENABLE_LLM )) || valid_ollama_image "$OLLAMA_IMAGE" \
+        || fail "AEGIS_OLLAMA_IMAGE must be pinned by digest (repository@sha256:<64 hex>)"
     local name
     for name in PROJECT_DIR STATE_DIR LOG_ROOT LOCK_FILE SYSTEMD_DIR SSHD_DROPIN_DIR OS_RELEASE LETSENCRYPT_DIR DOCKER_DATA_DIR FIREWALLD_DIR; do
         valid_path "${!name}" || fail "$name is not a plain absolute path"
@@ -178,9 +208,43 @@ TLS_DIR() { echo "$STATE_DIR/edge-tls"; }
 ACME_DIR() { echo "$STATE_DIR/acme-webroot"; }
 INSTALL_STATE() { echo "$STATE_DIR/cloud-install/state"; }
 
+# Opt-in overlays, set from the recorded install state (load_overlay_state) or by the step that
+# enables them. Off on a default installation: then the files are exactly the three below.
+LLM_ON=0
+WORKER_ON=0
+TRAINING_ON=0
+
+# compose.worker.yaml (its ml-worker is in the "worker" profile) is only ever loaded before
+# compose.cloud.yaml and compose.cloud-worker.yaml, so the api never publishes a port or loses Secure cookies.
 compose() {
-    docker compose --project-directory "$PROJECT_DIR" --env-file "$PROJECT_DIR/.env" \
-        -f "$PROJECT_DIR/compose.yaml" -f "$PROJECT_DIR/compose.backend.yaml" -f "$PROJECT_DIR/compose.cloud.yaml" "$@"
+    local files=(-f "$PROJECT_DIR/compose.yaml" -f "$PROJECT_DIR/compose.backend.yaml") profile=()
+    if (( WORKER_ON )); then files+=(-f "$PROJECT_DIR/compose.worker.yaml"); profile=(--profile worker); fi
+    files+=(-f "$PROJECT_DIR/compose.cloud.yaml")
+    if (( WORKER_ON )); then files+=(-f "$PROJECT_DIR/compose.cloud-worker.yaml"); fi
+    if (( LLM_ON )); then files+=(-f "$PROJECT_DIR/compose.cloud-llm.yaml"); fi
+    docker compose --project-directory "$PROJECT_DIR" --env-file "$PROJECT_DIR/.env" "${files[@]}" "${profile[@]}" "$@"
+}
+
+# Containers that belong to the stack as configured now, and the opt-in ones that must be absent.
+refresh_containers() {
+    ACTIVE_CONTAINERS=("${CONTAINERS[@]}")
+    INACTIVE_CONTAINERS=()
+    if (( WORKER_ON )); then ACTIVE_CONTAINERS+=("$WORKER_CONTAINER"); else INACTIVE_CONTAINERS+=("$WORKER_CONTAINER"); fi
+    if (( LLM_ON )); then ACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER"); else INACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER"); fi
+}
+refresh_containers
+
+load_overlay_state() {
+    if [[ "$(state_value llm)" == enabled ]]; then
+        LLM_ON=1
+        [[ -n "$OLLAMA_IMAGE" ]] || OLLAMA_IMAGE="$(env_value AEGIS_OLLAMA_IMAGE)"
+    fi
+    if [[ "$(state_value worker)" == enabled ]]; then WORKER_ON=1; fi
+    if [[ "$(state_value training)" == enabled ]]; then TRAINING_ON=1; fi
+    refresh_containers
+    # compose.cloud-llm.yaml refuses to render without the image; the shell value wins over .env.
+    if [[ -n "$OLLAMA_IMAGE" ]]; then export AEGIS_OLLAMA_IMAGE="$OLLAMA_IMAGE"; fi
+    return 0
 }
 
 version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]; }
@@ -225,6 +289,16 @@ set_env_value() {
     mv -f "$tmp" "$PROJECT_DIR/.env"
 }
 
+# Replace the KEY=value line of .env, or append it (atomic, mode 0600).
+ensure_env_value() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp "$PROJECT_DIR/.env.XXXXXX")"
+    awk -v k="$key" -v v="$value" 'BEGIN { FS = OFS = "=" } $1 == k { print k "=" v; done = 1; next } { print } END { if (!done) print k "=" v }' \
+        "$PROJECT_DIR/.env" > "$tmp"
+    chmod 0600 "$tmp"
+    mv -f "$tmp" "$PROJECT_DIR/.env"
+}
+
 # record_state KEY VALUE [KEY VALUE ...]: all pairs land in the state file with one rename(2).
 record_state() {
     local file tmp key
@@ -254,7 +328,7 @@ installation_state() {
     local name
     if dir_empty "$PROJECT_DIR"; then
         dir_empty "$STATE_DIR/postgres/data" || { echo "conflict: $STATE_DIR/postgres/data has data but $PROJECT_DIR is empty"; return; }
-        for name in "${CONTAINERS[@]}"; do
+        for name in "${ALL_KNOWN_CONTAINERS[@]}"; do
             container_exists "$name" && { echo "conflict: container $name exists but $PROJECT_DIR is empty"; return; }
         done
         echo fresh; return
@@ -276,14 +350,15 @@ installation_state() {
 }
 
 # Tracked changes, and every untracked or ignored file outside the runtime allowlist (.env, the
-# three secret files, the API's import directory). Prints up to five offending paths.
+# three secret files, the two worker secrets of --enable-worker, the API's import directory). Prints up to five offending paths.
 checkout_unexpected() {
     local changed path bad=()
-    changed="$(git -C "$PROJECT_DIR" status --porcelain --untracked-files=no | head -5 | xargs)"
+    changed="$(git --no-optional-locks -C "$PROJECT_DIR" status --porcelain --untracked-files=no | head -5 | xargs)"
     [[ -z "$changed" ]] || { echo "tracked: $changed"; return; }
     while IFS= read -r -d '' path; do
         case "$path" in
             .env|secrets/postgres_admin_password|secrets/app_db_password|secrets/ml_fingerprint_key|import/?*) ;;
+            secrets/worker_db_password|secrets/ml_split_key) ;;   # generated by --enable-worker (v14_6b_worker_activate.sh --prepare)
             *) bad+=("$path") ;;
         esac
     done < <(git -C "$PROJECT_DIR" ls-files --others -z)   # untracked AND ignored (no exclude rules)
@@ -298,11 +373,12 @@ installer_matches_release() {
 # The release tree must be exactly what this installer was written for.
 verify_release_tree() {
     local entry file sum want
-    for file in compose.yaml compose.backend.yaml compose.cloud.yaml deploy/cloud/require-compose.sh \
+    for file in compose.yaml compose.backend.yaml compose.cloud.yaml compose.cloud-llm.yaml compose.worker.yaml compose.cloud-worker.yaml deploy/cloud/require-compose.sh \
                 deploy/cloud/certbot/deploy-hook.sh deploy/cloud/edge/bootstrap/edge.conf.template \
                 deploy/cloud/edge/https/edge.conf.template deploy/cloud/systemd/$SERVICE_UNIT \
                 deploy/cloud/systemd/$TIMER_UNIT deploy/cloud/ssh/$SSH_DROPIN "$CONTRACT_FILE" \
-                scripts/v14_6b1_security_checks.sql scripts/v14_6b2_security_checks.sql scripts/v14_6b_release_checks.sql; do
+                scripts/v14_6b1_security_checks.sql scripts/v14_6b2_security_checks.sql scripts/v14_6b_release_checks.sql \
+                scripts/v14_6b_worker_activate.sh scripts/v14_6b_split_key_id.py scripts/v14_6b_role_password.py; do
         [[ -f "$PROJECT_DIR/$file" && ! -L "$PROJECT_DIR/$file" ]] || fail "release file missing: $file"
     done
     [[ -x "$PROJECT_DIR/deploy/cloud/certbot/deploy-hook.sh" ]] || fail "deploy hook is not executable"
@@ -320,22 +396,53 @@ verify_release_tree() {
     ok "release tree: files, migration checksums (${#MIGRATIONS[@]}), image versions, contract"
 }
 
-# Only the edge publishes ports; exactly the four services; flags and images as expected.
+# Only the edge publishes ports; exactly the four services (plus aegis-ollama when the LLM is on);
+# flags and images as expected. The LLM service may only sit on the internal network.
 check_compose_config() {
     local config
     config="$(compose config --format json)" || return 1
     python3 -c '
 import json, sys
-c = json.loads(sys.stdin.read())["services"]
+doc = json.loads(sys.stdin.read())
+c = doc["services"]
+llm, llm_image, worker, training = sys.argv[5] == "1", sys.argv[6], sys.argv[7] == "1", sys.argv[8] == "1"
 api, edge = c["api"]["environment"], c["edge"]
-assert set(c) == {"postgres", "api", "frontend", "edge"}, sorted(c)
+base = ["postgres", "api", "frontend", "edge"]
+assert set(c) == set(base) | ({"ollama"} if llm else set()) | ({"ml-worker"} if worker else set()), sorted(c)
 published = {n: s["ports"] for n, s in c.items() if s.get("ports")}
 assert set(published) == {"edge"}, published
 assert sorted((p["published"], p["target"]) for p in published["edge"]) == [("443", 8443), ("80", 8080)], published
-assert api["AEGIS_COOKIE_SECURE"] == "true" and api["AEGIS_ML_WORKER_ENABLED"] == "false" and api["AEGIS_LLM_DRAFT_ENABLED"] == "false"
-images = {n: s["image"] for n, s in c.items()}
-assert images == dict(zip(["postgres", "api", "frontend", "edge"], sys.argv[1:5])), images
-' "$POSTGRES_IMAGE" "$API_IMAGE" "$FRONTEND_IMAGE" "$EDGE_IMAGE" <<<"$config"
+assert api["AEGIS_COOKIE_SECURE"] == "true" and api["AEGIS_LLM_DRAFT_ENABLED"] == "false"
+if worker:
+    w = c["ml-worker"]
+    assert w["image"] == sys.argv[2], w["image"]
+    assert api["AEGIS_ML_WORKER_ENABLED"] in ("true", "false") and w["environment"]["AEGIS_ML_WORKER_ENABLED"] == api["AEGIS_ML_WORKER_ENABLED"]
+    assert w["environment"]["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"] == api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"]
+    assert api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"] == ("true" if training else "false"), api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"]
+    assert list(w.get("networks") or {}) == ["aegis-internal"], w.get("networks")
+    assert not w.get("ports") and not w.get("expose")
+    assert w.get("read_only") is True and w.get("cap_drop") == ["ALL"] and w.get("user") == "10001:10001"
+    assert [v for v in w.get("volumes") or [] if not v.get("read_only")] == [], w.get("volumes")
+    assert not any(x.get("source") == "ml_split_key" for x in api.get("secrets") or []), "split key mounted into the api"
+    assert doc["networks"]["aegis-internal"].get("internal") is True
+else:
+    assert api["AEGIS_ML_WORKER_ENABLED"] == "false"
+    assert "AEGIS_ML_EXTERNAL_TRAINING_ENABLED" not in api, "training switched on"
+images = {n: c[n]["image"] for n in base}
+assert images == dict(zip(base, sys.argv[1:5])), images
+if llm:
+    ollama = c["ollama"]
+    assert ollama["image"] == llm_image, ollama["image"]
+    assert list(ollama.get("networks") or {}) == ["aegis-internal"], ollama.get("networks")
+    assert doc["networks"]["aegis-internal"].get("internal") is True
+    assert not ollama.get("ports") and not ollama.get("expose")
+    assert ollama.get("read_only") is True and ollama.get("cap_drop") == ["ALL"] and ollama.get("user") == "10001:10001"
+    assert [v for v in ollama["volumes"] if not v.get("read_only")] == [], ollama["volumes"]
+    assert api["AEGIS_LLM_EXPLAIN_ENABLED"] == "true" and api["AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED"] == "true"
+    assert api["AEGIS_LLM_BASE_URL"] == "http://ollama:11434"
+else:
+    assert "AEGIS_LLM_EXPLAIN_ENABLED" not in api and "AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED" not in api, "explanation switched on"
+' "$POSTGRES_IMAGE" "$API_IMAGE" "$FRONTEND_IMAGE" "$EDGE_IMAGE" "$LLM_ON" "$OLLAMA_IMAGE" "$WORKER_ON" "$TRAINING_ON" <<<"$config"
 }
 
 # ------------------------------------------------------------------------------ preflight
@@ -370,8 +477,72 @@ compose_version_ok() {
     [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && version_ge "${BASH_REMATCH[0]}" "$MIN_COMPOSE"
 }
 os_field() { sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | tr -d '"' | tail -1; }   # parsed, never sourced
-os_is_rocky9() { [[ "$(os_field ID)" == rocky && "$(os_field VERSION_ID)" == 9* ]]; }
+os_version_is_9() { local v; v="$(os_field VERSION_ID)"; [[ "$v" == 9 || "$v" == 9.* ]]; }
+# Rocky Linux 9 and AlmaLinux 9 are the same family (RHEL 9 rebuilds): same checks, same installer.
+os_is_el9() { [[ "$(os_field ID)" == rocky || "$(os_field ID)" == almalinux ]] && os_version_is_9; }
 sshd_on_22() { [[ "$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' | xargs)" == 22 ]]; }
+
+# ------------------------------------------------------------------------------ LLM (opt-in)
+ollama_dir() { echo "$STATE_DIR/ollama/models"; }
+# The weights are filled offline (docs/llm_draft/RUNBOOK_LINUX.md): a real directory with the blobs
+# and the manifest of the model that compose.cloud-llm.yaml names.
+ollama_weights_ok() {
+    local dir; dir="$(ollama_dir)"
+    [[ -d "$dir" && ! -L "$dir" && -d "$dir/blobs" && -f "$dir/$OLLAMA_MODEL_MANIFEST" && ! -L "$dir/$OLLAMA_MODEL_MANIFEST" ]] \
+        && [[ -n "$(ls -A "$dir/blobs" 2>/dev/null)" ]]
+}
+ollama_image_present() { docker image inspect "$OLLAMA_IMAGE" >/dev/null 2>&1; }
+# The stack with compose.cloud-llm.yaml renders, and only aegis-ollama is added, on the internal network.
+llm_stack_renders() {
+    local saved="$LLM_ON" rc=0
+    LLM_ON=1
+    check_compose_config || rc=1
+    LLM_ON="$saved"
+    return "$rc"
+}
+
+preflight_llm() {
+    check "LLM: AEGIS_OLLAMA_IMAGE is pinned by digest (repository@sha256:<64 hex>)" valid_ollama_image "$OLLAMA_IMAGE"
+    if valid_ollama_image "$OLLAMA_IMAGE"; then
+        check "LLM: image $OLLAMA_IMAGE is present locally (loaded offline; never pulled by this installer)" ollama_image_present
+    fi
+    check "LLM: weights in $(ollama_dir) hold blobs and the manifest of $OLLAMA_MODEL (loaded offline)" ollama_weights_ok
+    if valid_ollama_image "$OLLAMA_IMAGE" && [[ -f "$PROJECT_DIR/compose.cloud-llm.yaml" ]]; then
+        check "LLM: compose config with compose.cloud-llm.yaml: ollama only on aegis-internal, no ports, read-only weights; api keeps Secure cookies" llm_stack_renders
+    fi
+}
+
+# ------------------------------------------------------------------------------ worker (opt-in)
+worker_files_present() {
+    local file
+    for file in compose.worker.yaml compose.cloud-worker.yaml scripts/v14_6b_worker_activate.sh \
+                scripts/v14_6b_split_key_id.py scripts/v14_6b_role_password.py; do
+        [[ -f "$PROJECT_DIR/$file" && ! -L "$PROJECT_DIR/$file" ]] || return 1
+    done
+}
+worker_secrets_present() { [[ -f "$PROJECT_DIR/secrets/worker_db_password" && -f "$PROJECT_DIR/secrets/ml_split_key" ]]; }
+worker_stack_renders() {
+    local saved="$WORKER_ON" rc=0
+    WORKER_ON=1
+    check_compose_config || rc=1
+    WORKER_ON="$saved"
+    return "$rc"
+}
+
+preflight_worker() {
+    if (( ENABLE_TRAINING && ! ENABLE_WORKER && ! WORKER_ON )); then
+        check "training: --enable-training needs the worker (--enable-worker in this run or an earlier one)" false
+    fi
+    check "worker: release files (compose.worker.yaml, compose.cloud-worker.yaml, activation script and helpers) are in the checkout" worker_files_present
+    check "worker: $STATE_DIR/ml-quarantine exists (mounted read-only into the worker)" test -d "$STATE_DIR/ml-quarantine"
+    if (( WORKER_ON )); then
+        say "  info: the worker is already enabled; the compose config check above covers its overlay"
+    elif worker_secrets_present && [[ -f "$PROJECT_DIR/compose.cloud-worker.yaml" ]]; then
+        check "worker: compose config with compose.worker.yaml + compose.cloud-worker.yaml: ml-worker only on aegis-internal, no ports, api keeps Secure cookies" worker_stack_renders
+    else
+        say "  info: the worker secrets do not exist yet; the rendered worker stack is checked by the activation script (--prepare) after they are generated"
+    fi
+}
 
 # ------------------------------------------------------------------------------ network and firewall
 # The public interface is the one of the IPv4 default route; its firewalld zone (runtime and
@@ -429,7 +600,7 @@ preflight() {
     say "  installer $SCRIPT_VERSION ($SELF, sha256 $(sha256sum "$SELF" | cut -d' ' -f1)), release $RELEASE, host $HOST -> $EXPECTED_IP, repo $REPO_URL"
     check "running as root" test "$(id -u)" = 0
     check "architecture x86_64" test "$(uname -m)" = x86_64
-    check "Rocky Linux 9 ($OS_RELEASE)" os_is_rocky9
+    check "Rocky Linux 9 or AlmaLinux 9 ($OS_RELEASE)" os_is_el9
     check "SELinux Enforcing" test "$(getenforce 2>/dev/null || true)" = Enforcing
     check "Docker daemon reachable" docker info --format '{{.ServerVersion}}'
     check "Docker runs with SELinux support (selinux-enabled)" docker_selinux
@@ -470,11 +641,18 @@ preflight() {
         say "  info: repository not contacted: the local checkout is verified (no Git credentials needed)"
     fi
     if [[ "$state" == resume || "$state" == installed ]]; then
-        check "compose config: only edge publishes ports, 4 services, flags and images" check_compose_config
+        check "compose config: only edge publishes ports, $(( ${#ACTIVE_CONTAINERS[@]} )) services, flags and images" check_compose_config
     else
         say "  info: compose config is checked by the install before any container starts (no checkout yet)"
     fi
     [[ -n "${ZONE:-}" ]] && say "  firewall now: $(firewall_plan 2>/dev/null || echo unknown)"
+    if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )); then
+        check "add-on: the installation of $RELEASE is complete (state: $state); add-ons never run on a fresh or half-done install" test "$state" = installed
+        if [[ "$state" == installed ]]; then
+            if (( ENABLE_LLM )); then preflight_llm; fi
+            if (( ENABLE_WORKER || ENABLE_TRAINING )); then preflight_worker; fi
+        fi
+    fi
     if (( FAILURES )); then
         echo "PREFLIGHT: $FAILURES check(s) failed" >&2
         return 1
@@ -490,7 +668,7 @@ dry_run_plan() {
     say "  installation state: $state"
     say "  release: $RELEASE from $REPO_URL (detached checkout in $PROJECT_DIR; must be in origin/main)"
     say "  images: $POSTGRES_IMAGE, $API_IMAGE (build), $FRONTEND_IMAGE (build), $EDGE_IMAGE"
-    say "  compose: docker compose -f compose.yaml -f compose.backend.yaml -f compose.cloud.yaml (never compose.worker.yaml / compose.llm.yaml)"
+    say "  compose: docker compose -f compose.yaml -f compose.backend.yaml -f compose.cloud.yaml (never compose.llm.yaml; compose.worker.yaml and compose.cloud-*.yaml only with the add-on flags)"
     plan "lock $LOCK_FILE; log and evidence in $LOG_ROOT/cloud-install-<utc>/ (0700, files 0600, no secrets)"
     if [[ "$state" == fresh ]]; then
         plan "git clone --no-checkout $REPO_URL $PROJECT_DIR; git checkout --detach $RELEASE"
@@ -526,7 +704,38 @@ dry_run_plan() {
     fi
     plan "verify: health, version, OpenAPI digest, SPA routes, closed API docs, TLS, ports, migrations, timer"
     plan "administrators: created interactively by the operator afterwards (see README_DEPLOY_CLOUD_DEMO.md)"
+    if (( ENABLE_LLM )); then dry_run_llm; fi
+    if (( ENABLE_WORKER )); then dry_run_worker; fi
+    if (( ENABLE_TRAINING )); then dry_run_training; fi
     say "DRY-RUN: plan complete (nothing was changed)"
+}
+
+dry_run_worker() {
+    say "  --- add-on --enable-worker (only on a finished installation; the plan above is then converge-only)"
+    plan "verify the stack before any change (drift stops the run); compose files: compose.yaml compose.backend.yaml compose.worker.yaml compose.cloud.yaml compose.cloud-worker.yaml (always behind compose.cloud.yaml: no published api port, Secure cookies)"
+    plan "AEGIS_ACTIVATE_STACK=cloud scripts/v14_6b_worker_activate.sh --prepare: secrets/worker_db_password and secrets/ml_split_key generated here (0400, uid 10001, never printed), split key ID into .env, isolation checks, trial run, no-egress probe"
+    plan "... --enable: backup (deploy/cloud/backup.sh), role aegis_worker LOGIN (SCRAM verifier through a pipe), AEGIS_ML_WORKER_ENABLED=true, api recreated with the cloud files"
+    plan "... --enable --start-worker: aegis-ml-worker on aegis-internal only, 1 CPU, 512 MiB, quarantine read-only; it exits with code 3 when the internet is reachable"
+    plan "verify: worker healthy, internal network only, no egress, api flag and role aegis_worker LOGIN, split key ID, no split key in the api, then record worker=enabled"
+}
+
+dry_run_training() {
+    say "  --- add-on --enable-training (needs the worker; experimental, synthetic data only)"
+    plan "AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true in .env; SELECT aegis_set_external_training(true, <note>) as the database owner (migration 0017); api and ml-worker recreated"
+    plan "NOT done here: the experimental_ml grant of one account (docs/experimental_training/DESIGN.md) and the dataset/mapping workflow"
+    plan "from the first training run on, the v14_6b security checks of a re-run are skipped (they assert ml_training_run = 0)"
+}
+
+dry_run_llm() {
+    say "  --- add-on --enable-llm (only on a finished installation; the plan above is then converge-only)"
+    plan "AEGIS_OLLAMA_IMAGE=${OLLAMA_IMAGE:-<unset>} must be pinned by digest and already loaded (docker image inspect; no pull)"
+    plan "weights $(ollama_dir) (loaded offline per docs/llm_draft/RUNBOOK_LINUX.md) must hold the manifest of $OLLAMA_MODEL"
+    plan "verify the stack before any change (drift stops the run); write AEGIS_OLLAMA_IMAGE to .env (0600); record llm_image in the install state"
+    plan "compose files: compose.yaml compose.backend.yaml compose.cloud.yaml compose.cloud-llm.yaml (check: ollama only on aegis-internal, no ports, weights read-only)"
+    plan "compose up -d --no-build ollama (6 CPUs, 12 GiB, OLLAMA_KEEP_ALIVE=24h); wait healthy; the API must list $OLLAMA_MODEL at http://ollama:11434"
+    plan "compose up -d --no-build --force-recreate --no-deps api (the API container is recreated with AEGIS_LLM_EXPLAIN_ENABLED=true, AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED=true and AEGIS_LLM_TIMEOUT_SECONDS=300; draft stays off)"
+    plan "warm-up: one tiny generation through the API container (loads the model; can take a minute or more on CPU)"
+    plan "verify: ollama healthy, internal network only, no egress, API version and OpenAPI digest unchanged, explanation route mounted, then record llm=enabled"
 }
 
 # ------------------------------------------------------------------------------ install steps
@@ -569,9 +778,9 @@ take_lock() {
 # failed run stops. Data, secrets, images and applied migrations are never removed.
 up_tracked() {
     local service before=() name
-    for name in "${CONTAINERS[@]}"; do container_running "$name" && before+=("$name"); done
+    for name in "${ACTIVE_CONTAINERS[@]}"; do container_running "$name" && before+=("$name"); done
     compose up -d --no-build "$@"
-    for name in "${CONTAINERS[@]}"; do
+    for name in "${ACTIVE_CONTAINERS[@]}"; do
         if container_running "$name" && [[ " ${before[*]} " != *" $name "* ]]; then STARTED_BY_RUN+=("$name"); fi
     done
 }
@@ -646,6 +855,10 @@ step_files() {
         [AEGIS_EDGE_BIND_IPV4]=0.0.0.0 [AEGIS_ML_WORKER_ENABLED]=false [AEGIS_LLM_DRAFT_ENABLED]=false
         [AEGIS_ML_SPLIT_KEY_ID]=""
     )
+    if (( WORKER_ON )); then   # --enable-worker has written the flag and the split key ID (checked below)
+        expected[AEGIS_ML_WORKER_ENABLED]=true
+        unset 'expected[AEGIS_ML_SPLIT_KEY_ID]'
+    fi
     if [[ ! -e "$env" ]]; then
         local tmp; tmp="$(mktemp "$PROJECT_DIR/.env.XXXXXX")"
         {
@@ -661,10 +874,18 @@ step_files() {
         ok ".env written (0600)"
     else
         [[ -f "$env" && ! -L "$env" ]] || fail ".env is not a regular file"
-        for key in "${!expected[@]}"; do
+        for key in POSTGRES_DB POSTGRES_USER AEGIS_PUBLIC_HOSTNAME AEGIS_EDGE_BIND_IPV4 AEGIS_ML_WORKER_ENABLED                    AEGIS_LLM_DRAFT_ENABLED AEGIS_ML_SPLIT_KEY_ID; do   # fixed order: the flag is reported before the key ID
+            [[ -v "expected[$key]" ]] || continue
             got="$(env_value "$key")"; want="${expected[$key]}"
             [[ "$got" == "$want" ]] || fail ".env: $key is '$got', expected '$want' (not changed; fix or remove it deliberately)"
         done
+        if (( WORKER_ON )); then
+            [[ "$(env_value AEGIS_ML_SPLIT_KEY_ID)" =~ ^[0-9a-f]{64}$ ]] || fail ".env: AEGIS_ML_SPLIT_KEY_ID must be the 64-hex ID of the worker split key"
+            [[ "$(env_value AEGIS_ML_SPLIT_KEY_ID)" == "$(state_value worker_split_key_id)" ]] || fail ".env: AEGIS_ML_SPLIT_KEY_ID differs from the recorded one (not changed)"
+        fi
+        if (( TRAINING_ON )); then
+            [[ "$(env_value AEGIS_ML_EXTERNAL_TRAINING_ENABLED)" == true ]] || fail ".env: AEGIS_ML_EXTERNAL_TRAINING_ENABLED must be true (recorded by --enable-training)"
+        fi
         [[ "$(env_value AEGIS_EDGE_MODE)" =~ ^(bootstrap|https)$ ]] || fail ".env: AEGIS_EDGE_MODE must be bootstrap or https"
         [[ "$(env_value AEGIS_EDGE_HSTS_MAX_AGE)" =~ ^[0-9]{1,9}$ ]] || fail ".env: AEGIS_EDGE_HSTS_MAX_AGE must be a number"
         [[ "$(stat -c '%a' "$env")" == 600 ]] || fail ".env must have mode 0600"
@@ -759,10 +980,20 @@ step_migrations() {
     registry="$(registry_versions)"
     [[ "$registry" == "$EXPECTED_REGISTRY" ]] || fail "schema_migrations is '$registry', expected '$EXPECTED_REGISTRY'"
     ok "registry: $registry (applied now: $applied, already applied: $skipped)"
-    psql_in -v worker_login=0 < "$PROJECT_DIR/scripts/v14_6b1_security_checks.sql" >/dev/null || fail "v14_6b1 security checks failed"
-    psql_in -v worker_login=0 -v expect_prep_jobs=0 < "$PROJECT_DIR/scripts/v14_6b2_security_checks.sql" >/dev/null || fail "v14_6b2 security checks failed"
-    psql_in -v worker_login=0 -v expect_prep_jobs=0 < "$PROJECT_DIR/scripts/v14_6b_release_checks.sql" >/dev/null || fail "v14_6b release checks failed"
-    ok "security checks v14_6b1, v14_6b2 and release checks v14_6b passed (worker NOLOGIN)"
+    if (( TRAINING_ON )); then
+        # The v14_6b checks assert ml_training_run = 0 (the state before issue #93): they cannot hold once training ran.
+        warn "experimental training is on: the v14_6b security checks (ml_training_run = 0) are skipped; the registry check above ran"
+    elif (( WORKER_ON )); then
+        psql_in -v worker_login=1 < "$PROJECT_DIR/scripts/v14_6b1_security_checks.sql" >/dev/null || fail "v14_6b1 security checks failed"
+        psql_in -v worker_login=1 -v expect_prep_jobs=-1 < "$PROJECT_DIR/scripts/v14_6b2_security_checks.sql" >/dev/null || fail "v14_6b2 security checks failed"
+        psql_in -v worker_login=1 -v expect_prep_jobs=any < "$PROJECT_DIR/scripts/v14_6b_release_checks.sql" >/dev/null || fail "v14_6b release checks failed"
+        ok "security checks v14_6b1, v14_6b2 and release checks v14_6b passed (worker LOGIN, any number of prepare jobs)"
+    else
+        psql_in -v worker_login=0 < "$PROJECT_DIR/scripts/v14_6b1_security_checks.sql" >/dev/null || fail "v14_6b1 security checks failed"
+        psql_in -v worker_login=0 -v expect_prep_jobs=0 < "$PROJECT_DIR/scripts/v14_6b2_security_checks.sql" >/dev/null || fail "v14_6b2 security checks failed"
+        psql_in -v worker_login=0 -v expect_prep_jobs=0 < "$PROJECT_DIR/scripts/v14_6b_release_checks.sql" >/dev/null || fail "v14_6b release checks failed"
+        ok "security checks v14_6b1, v14_6b2 and release checks v14_6b passed (worker NOLOGIN)"
+    fi
 }
 
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
@@ -1023,7 +1254,186 @@ step_ssh() {
     ok "sshd: keys only (drop-in $dest${backup:+, previous file kept in $backup}); sessions stay open (reload, not restart)"
 }
 
+# ------------------------------------------------------------------------------ add-on: local LLM
+# Reads what the running API sees, never what the model answers to users.
+ollama_lists_model() {
+    api_inside 'import json, sys, urllib.request as u
+names = [m["name"] for m in json.load(u.urlopen("http://ollama:11434/api/tags", timeout=10))["models"]]
+sys.exit(0 if sys.argv[1] in names else 1)' "$OLLAMA_MODEL" >/dev/null 2>&1
+}
+
+# One tiny generation: loads the 7B model into memory, so the first user request is not the slow one.
+ollama_warm_up() {
+    [[ "$(api_inside 'import json, sys, urllib.request as u
+body = json.dumps({"model": sys.argv[1], "prompt": "Reply with OK.", "stream": False, "options": {"num_predict": 4}}).encode()
+request = u.Request("http://ollama:11434/api/generate", data=body, headers={"Content-Type": "application/json"})
+print(u.urlopen(request, timeout=280).status)' "$OLLAMA_MODEL" 2>/dev/null)" == 200 ]]
+}
+
+step_llm() {
+    section "LOCAL LLM (explanation of simulation results)"
+    valid_ollama_image "$OLLAMA_IMAGE" || fail "AEGIS_OLLAMA_IMAGE must be pinned by digest (repository@sha256:<64 hex>)"
+    local recorded; recorded="$(state_value llm_image)"
+    [[ -z "$recorded" || "$recorded" == "$OLLAMA_IMAGE" ]] \
+        || fail "the LLM is already enabled with $recorded; this run names $OLLAMA_IMAGE (an image change is not done by this installer)"
+    ollama_image_present || fail "image $OLLAMA_IMAGE is not loaded on this host (load it offline; this installer never pulls it)"
+    ollama_weights_ok || fail "weights missing in $(ollama_dir): load them offline (docs/llm_draft/RUNBOOK_LINUX.md) so that $OLLAMA_MODEL_MANIFEST exists"
+    ensure_env_value AEGIS_OLLAMA_IMAGE "$OLLAMA_IMAGE"
+    export AEGIS_OLLAMA_IMAGE="$OLLAMA_IMAGE"
+    LLM_ON=1
+    refresh_containers
+    check_compose_config || fail "compose config with compose.cloud-llm.yaml: ollama must sit only on aegis-internal without ports, weights read-only, api cookies Secure"
+    record_state llm_image "$OLLAMA_IMAGE"
+    up_tracked ollama
+    wait_healthy "$OLLAMA_CONTAINER" 300
+    ollama_lists_model || fail "$OLLAMA_CONTAINER does not list $OLLAMA_MODEL for the API (weights incomplete or owner is not 10001:10001?)"
+    up_tracked --force-recreate --no-deps api
+    wait_healthy aegis-api 180
+    containers_run_recorded_images || fail "the recreated API container does not use the recorded image"
+    say "  warm-up: loading $OLLAMA_MODEL (CPU only; the first load takes about a minute)"
+    ollama_warm_up || fail "the model did not answer within 280 s (memory? see: docker logs $OLLAMA_CONTAINER)"
+    ok "LLM enabled: $OLLAMA_CONTAINER healthy, $OLLAMA_MODEL answers, AI explanation switched on in the API"
+}
+
+# ------------------------------------------------------------------------------ add-on: ML worker
+ACTIVATE_OVERRIDE="${AEGIS_TEST_ACTIVATE_SCRIPT:-}"   # a test double of the activation script; honoured in test mode only
+
+# The activation script does the database and secret steps (role LOGIN, split key, flag); it is told to
+# use the cloud compose files, so the LAN port binding and the non-Secure cookie can never appear here.
+worker_activate() {
+    local script="$PROJECT_DIR/scripts/v14_6b_worker_activate.sh"
+    if [[ "$TEST_MODE" == 1 && -n "$ACTIVATE_OVERRIDE" ]]; then script="$ACTIVATE_OVERRIDE"; fi
+    AEGIS_PROJECT_DIR="$PROJECT_DIR" AEGIS_ACTIVATE_STACK=cloud AEGIS_ACTIVATE_CLOUD_LLM="$LLM_ON" \
+        AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS="$TRAINING_ON" bash "$script" "$@"
+}
+
+step_worker() {
+    section "ML PREPARE WORKER (experimental; dataset preparation)"
+    worker_files_present || fail "release files of the worker are missing in $PROJECT_DIR"
+    local flag; flag="$(env_value AEGIS_ML_WORKER_ENABLED)"
+    case "$flag" in
+        false)
+            worker_activate --prepare || fail "worker activation (--prepare) failed; nothing is enabled (see the output above)"
+            worker_activate --enable || fail "worker activation (--enable) failed; the script restored the disabled state (see the output above)"
+            ;;
+        true) say "  .env: the API is already enabled for the worker (an earlier run stopped before the worker started)" ;;
+        *) fail ".env: AEGIS_ML_WORKER_ENABLED must be true or false (found '$flag')" ;;
+    esac
+    WORKER_ON=1
+    refresh_containers
+    containers_run_recorded_images || fail "the recreated API container does not use the recorded image"
+    if ! container_running "$WORKER_CONTAINER"; then
+        worker_activate --enable --start-worker || fail "starting $WORKER_CONTAINER failed (see the output above); fix it and run --enable-worker again, or run v14_6b_worker_activate.sh --disable"
+    fi
+    wait_healthy "$WORKER_CONTAINER" 120
+    record_state worker enabled worker_split_key_id "$(env_value AEGIS_ML_SPLIT_KEY_ID)"
+    ok "worker enabled: $WORKER_CONTAINER healthy, API flag on, split key ID $(env_value AEGIS_ML_SPLIT_KEY_ID)"
+}
+
+# The server flag and the database switch of experimental training (issue #93, migration 0017). The
+# experimental_ml grant of one account is a separate, deliberate decision and is NOT done here.
+step_training() {
+    section "EXPERIMENTAL TRAINING SWITCH"
+    (( WORKER_ON )) || fail "--enable-training needs the worker (--enable-worker)"
+    ensure_env_value AEGIS_ML_EXTERNAL_TRAINING_ENABLED true
+    [[ "$(sql_scalar "SELECT aegis_set_external_training(true, 'Enabled by install_cloud_demo.sh --enable-training on $(date -u +%Y-%m-%d); experimental, synthetic data')")" == t ]] \
+        || fail "aegis_set_external_training(true, ...) did not enable the database switch"
+    [[ "$(sql_scalar "SELECT ml_external_training_enabled()")" == t ]] || fail "the database switch of experimental training is not on"
+    TRAINING_ON=1
+    check_compose_config || fail "compose config with the training flag: api and ml-worker must carry the same flag, nothing may publish a port"
+    up_tracked --force-recreate --no-deps api ml-worker
+    wait_healthy aegis-api 180
+    wait_healthy "$WORKER_CONTAINER" 120
+    containers_run_recorded_images || fail "the recreated API container does not use the recorded image"
+    record_state training enabled
+    ok "experimental training switched on (flag in .env, database switch); the experimental_ml grant is still to be given by the operator"
+}
+
 # ------------------------------------------------------------------------------ verification (read-only)
+container_env_is() { docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -qx "$2"; }
+worker_role_login() { [[ "$(sql_scalar "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'aegis_worker'")" == t ]]; }
+worker_secrets_ok() {
+    local name
+    for name in worker_db_password ml_split_key; do
+        [[ "$(stat -c '%u:%g %a' "$PROJECT_DIR/secrets/$name" 2>/dev/null || true)" == "$OWNER_API 400" ]] || return 1
+    done
+}
+api_has_no_split_key() { ! docker container inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' aegis-api 2>/dev/null | grep -q ml_split_key; }
+
+verify_worker() {
+    check "worker: $WORKER_CONTAINER on aegis-internal only" on_internal_network_only "$WORKER_CONTAINER"
+    check "worker: no egress from aegis-internal (1.1.1.1:443, 8.8.8.8:53, DNS)" no_egress_from_internal
+    check "worker: $WORKER_CONTAINER runs the API image $API_IMAGE" test "$(docker container inspect -f '{{.Config.Image}}' "$WORKER_CONTAINER" 2>/dev/null || true)" = "$API_IMAGE"
+    check "worker: API enabled (AEGIS_ML_WORKER_ENABLED=true)" api_env_is AEGIS_ML_WORKER_ENABLED=true
+    check "worker: the worker runs with the same flag" container_env_is "$WORKER_CONTAINER" AEGIS_ML_WORKER_ENABLED=true
+    check "worker: aegis_worker may log in (role LOGIN)" worker_role_login
+    check "worker: AEGIS_ML_SPLIT_KEY_ID in .env = the recorded split key ID" test "$(env_value AEGIS_ML_SPLIT_KEY_ID)" = "$(state_value worker_split_key_id)"
+    check "worker: secrets worker_db_password and ml_split_key are 0400, owner $OWNER_API" worker_secrets_ok
+    check "worker: the split key is not mounted into the API" api_has_no_split_key
+    if (( TRAINING_ON )); then
+        check "training: server flag on for the API and the worker (AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true)" api_env_is AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true
+        check "training: the worker carries the same flag" container_env_is "$WORKER_CONTAINER" AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true
+        check "training: database switch on (ml_external_training_enabled())" test "$(sql_scalar "SELECT ml_external_training_enabled()" 2>/dev/null || true)" = t
+    else
+        check "training off (AEGIS_ML_EXTERNAL_TRAINING_ENABLED=false)" api_env_is AEGIS_ML_EXTERNAL_TRAINING_ENABLED=false
+    fi
+}
+
+no_egress_from_internal() {
+    docker run --rm --network aegis-internal --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+        --user 10001:10001 --memory 128m --entrypoint python "$API_IMAGE" -c '
+import socket
+reached = []
+for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53)):
+    try:
+        socket.create_connection((host, port), timeout=3).close()
+        reached.append(f"{host}:{port}")
+    except OSError:
+        pass
+try:
+    socket.getaddrinfo("example.org", 443)
+    reached.append("dns")
+except OSError:
+    pass
+raise SystemExit(1 if reached else 0)' >/dev/null 2>&1
+}
+internal_network_is_internal() { [[ "$(docker network inspect -f '{{.Internal}}' aegis-internal 2>/dev/null || true)" == true ]]; }
+on_internal_network_only() {
+    [[ "$(docker container inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$1" 2>/dev/null | xargs)" == aegis-internal ]]
+}
+api_explain_configured() {
+    [[ "$(api_inside 'from aegis_nexus.llm_explain import local_endpoint
+from aegis_nexus.settings import get_settings
+s = get_settings()
+local_endpoint(s.llm_base_url)
+print(s.llm_explain_enabled, s.llm_explain_financial_enabled, s.llm_model, s.llm_timeout_seconds)' 2>/dev/null)" == "True True $OLLAMA_MODEL 300" ]]
+}
+# Anonymous POST: 401/403 means the route exists and the API is up; the 503 llm_explain.disabled of
+# a switched-off deployment is behind authentication, which this read-only check does not have.
+explain_route_mounted() {
+    local code
+    code="$(api_inside 'import urllib.error as e, urllib.request as u
+request = u.Request("http://127.0.0.1:8000/api/v1/simulation-runs/00000000-0000-0000-0000-000000000000/explanations",
+                    data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+try:
+    print(u.urlopen(request, timeout=5).status)
+except e.HTTPError as error:
+    print(error.code)' 2>/dev/null)"
+    [[ "$code" == 401 || "$code" == 403 ]]
+}
+
+verify_llm() {
+    check "LLM: $OLLAMA_CONTAINER on aegis-internal only" on_internal_network_only "$OLLAMA_CONTAINER"
+    check "LLM: aegis-internal is an internal network" internal_network_is_internal
+    check "LLM: no egress from aegis-internal (1.1.1.1:443, 8.8.8.8:53, DNS)" no_egress_from_internal
+    check "LLM: AEGIS_OLLAMA_IMAGE in .env = the recorded digest" test "$(env_value AEGIS_OLLAMA_IMAGE)" = "$(state_value llm_image)"
+    check "LLM: $OLLAMA_CONTAINER runs the recorded image" test "$(docker container inspect -f '{{.Config.Image}}' "$OLLAMA_CONTAINER" 2>/dev/null || true)" = "$(state_value llm_image)"
+    check "LLM: explanation on (AEGIS_LLM_EXPLAIN_ENABLED=true, financial facts on)" api_env_is AEGIS_LLM_EXPLAIN_ENABLED=true
+    check "LLM: API settings: local endpoint accepted, model $OLLAMA_MODEL, timeout 300 s" api_explain_configured
+    check "LLM: the API sees $OLLAMA_MODEL at http://ollama:11434" ollama_lists_model
+    check "LLM: explanation route mounted (anonymous POST refused with 401/403)" explain_route_mounted
+}
+
 container_ok() {
     [[ "$(docker container inspect -f '{{.State.Health.Status}} {{.RestartCount}}' "$1" 2>/dev/null || true)" == "healthy 0" ]]
 }
@@ -1031,7 +1441,7 @@ container_absent() { ! container_exists "$1"; }
 
 only_edge_publishes() {
     local name bindings
-    for name in "${CONTAINERS[@]}"; do
+    for name in "${ACTIVE_CONTAINERS[@]}"; do
         bindings="$(docker container inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{$p}} {{end}}' "$name" 2>/dev/null | xargs)"
         if [[ "$name" == aegis-edge ]]; then
             [[ "$bindings" == "8080/tcp 8443/tcp" ]] || return 1
@@ -1042,7 +1452,7 @@ only_edge_publishes() {
 }
 
 api_inside() {
-    docker exec aegis-api python -c "$1"
+    docker exec aegis-api python -c "$@"
 }
 api_ready() {
     [[ "$(api_inside 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8000/api/v1/health/ready", timeout=5).status)' 2>/dev/null)" == 200 ]]
@@ -1096,9 +1506,9 @@ verify_all() {
     section "VERIFY (read-only)"
     FAILURES=0
     local name path mode
-    for name in "${CONTAINERS[@]}"; do check "$name healthy, restarts 0" container_ok "$name"; done
-    for name in "${FORBIDDEN_CONTAINERS[@]}"; do check "$name absent" container_absent "$name"; done
-    check "published ports: only aegis-edge (8080/tcp, 8443/tcp)" only_edge_publishes
+    for name in "${ACTIVE_CONTAINERS[@]}"; do check "$name healthy, restarts 0" container_ok "$name"; done
+    for name in "${INACTIVE_CONTAINERS[@]}"; do check "$name absent" container_absent "$name"; done
+    check "published ports: only aegis-edge (8080/tcp, 8443/tcp), none on any other container" only_edge_publishes
     check "API and frontend images = the IDs recorded when built from the release" images_match_record
     check "API and frontend containers run the recorded images" containers_run_recorded_images
     check "migrations exactly $EXPECTED_REGISTRY" test "$(registry_versions 2>/dev/null)" = "$EXPECTED_REGISTRY"
@@ -1106,8 +1516,23 @@ verify_all() {
     check "API version $API_VERSION" api_version_is
     check "OpenAPI digest = ${CONTRACT_FILE##*/} (inside the container)" openapi_matches_contract
     check "API cookies Secure (AEGIS_COOKIE_SECURE=true; HttpOnly and SameSite=Strict are fixed in code)" api_env_is AEGIS_COOKIE_SECURE=true
-    check "worker off (AEGIS_ML_WORKER_ENABLED=false)" api_env_is AEGIS_ML_WORKER_ENABLED=false
+    if (( WORKER_ON )); then
+        verify_worker
+    else
+        check "worker off (AEGIS_ML_WORKER_ENABLED=false)" api_env_is AEGIS_ML_WORKER_ENABLED=false
+        if [[ "$MODE" == verify ]] && (( ENABLE_WORKER || ENABLE_TRAINING )); then
+            check "worker mode is enabled (recorded by install_cloud_demo.sh --enable-worker)" false
+        fi
+    fi
+    if [[ "$MODE" == verify ]] && (( ENABLE_TRAINING && WORKER_ON && ! TRAINING_ON )); then
+        check "training mode is enabled (recorded by install_cloud_demo.sh --enable-training)" false
+    fi
     check "LLM draft off (AEGIS_LLM_DRAFT_ENABLED=false)" api_env_is AEGIS_LLM_DRAFT_ENABLED=false
+    if (( LLM_ON )); then
+        verify_llm
+    elif [[ "$MODE" == verify ]] && (( ENABLE_LLM )); then
+        check "LLM mode is enabled (recorded by install_cloud_demo.sh --enable-llm)" false
+    fi
     mode="$(env_value AEGIS_EDGE_MODE)"
     if [[ "$mode" == https ]]; then
         for path in / /workspace /workspace/infrastructure /console; do
@@ -1135,7 +1560,8 @@ verify_all() {
 # ------------------------------------------------------------------------------ evidence
 write_evidence() {
     section "EVIDENCE"
-    local summary="$LOG_DIR/summary.txt" name value leaked=0
+    local summary="$LOG_DIR/summary.txt" name value leaked=0 secret_names=("${SECRETS[@]}")
+    if (( WORKER_ON )); then secret_names+=(worker_db_password ml_split_key); fi
     {
         echo "installer: $SCRIPT_VERSION"
         echo "release: $RELEASE"
@@ -1145,6 +1571,12 @@ write_evidence() {
             echo "image: $name $(docker image inspect -f '{{.Id}}' "$name" 2>/dev/null || echo '?')"
         done
         echo "migrations: $(registry_versions 2>/dev/null)"
+        if (( LLM_ON )); then echo "llm: enabled, $OLLAMA_MODEL, image $OLLAMA_IMAGE"; else echo "llm: off"; fi
+        if (( WORKER_ON )); then
+            echo "worker: enabled, split key id $(env_value AEGIS_ML_SPLIT_KEY_ID), training $( (( TRAINING_ON )) && echo on || echo off)"
+        else
+            echo "worker: off"
+        fi
         echo "edge mode: $(env_value AEGIS_EDGE_MODE), HSTS max-age $(env_value AEGIS_EDGE_HSTS_MAX_AGE)"
         if [[ -f "$(cert_file)" ]]; then
             echo "certificate: $(openssl x509 -noout -subject -enddate -fingerprint -sha256 -in "$(cert_file)" | tr '\n' ' ')"
@@ -1156,7 +1588,7 @@ write_evidence() {
     } > "$summary"
     chmod 0600 "$summary"
     # No secret value and no private key may appear in the log or the evidence.
-    for name in "${SECRETS[@]}"; do
+    for name in "${secret_names[@]}"; do
         value="$(cat "$PROJECT_DIR/secrets/$name")"
         if grep -rqF -- "$value" "$LOG_DIR"; then leaked=1; echo "  LEAK: the value of secrets/$name appears in $LOG_DIR" >&2; fi
     done
@@ -1175,9 +1607,37 @@ admin_instructions() {
 }
 
 # ------------------------------------------------------------------------------ main
+# An add-on changes a finished installation of this release; nothing else is touched.
+addon_main() {
+    take_lock
+    start_logging
+    trap on_failure EXIT
+    preflight || fail "preflight failed; nothing was changed"
+    INSTALL_KIND="$(installation_state)"
+    [[ "$INSTALL_KIND" == installed ]] || fail "add-ons need a finished installation of $RELEASE (state: $INSTALL_KIND)"
+    say "install kind: $INSTALL_KIND"
+    if (( ENABLE_WORKER && ! WORKER_ON )) && [[ "$(env_value AEGIS_ML_WORKER_ENABLED)" == true ]]; then
+        # An earlier --enable-worker enabled the API and stopped before the worker started: the API flag is
+        # on although nothing is recorded, so the stack cannot verify as "worker off". Continue from there.
+        warn "AEGIS_ML_WORKER_ENABLED=true in .env without a recorded worker: resuming --enable-worker (the stack is verified at the end)"
+    else
+        verify_all || fail "the installation does not verify before the change; nothing was changed"
+    fi
+    if (( ENABLE_LLM )); then step_llm; record_state llm enabled; fi
+    if (( ENABLE_WORKER )); then step_worker; fi
+    if (( ENABLE_TRAINING )); then step_training; fi
+    verify_all || fail "post-change verification failed"
+    write_evidence
+    trap - EXIT
+    say "ADD-ON COMPLETE"
+    finish_logging
+}
+
 main() {
     validate_parameters
+    load_overlay_state
     case "$MODE" in
+        addon) addon_main; return ;;
         preflight) preflight; return ;;
         dry-run)
             local rc=0

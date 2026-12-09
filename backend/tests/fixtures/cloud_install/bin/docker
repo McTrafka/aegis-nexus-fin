@@ -19,7 +19,8 @@ from _fake import State, die, fails, record  # noqa: E402
 argv = sys.argv[1:]
 record("docker", argv)
 
-SERVICES = {"postgres": "aegis-postgres", "api": "aegis-api", "frontend": "aegis-frontend", "edge": "aegis-edge"}
+SERVICES = {"postgres": "aegis-postgres", "api": "aegis-api", "frontend": "aegis-frontend", "edge": "aegis-edge",
+            "ollama": "aegis-ollama", "ml-worker": "aegis-ml-worker"}
 IMAGES = {"postgres": "postgres:17-alpine", "api": "aegis-nexus-api:0.16.2-working",
           "frontend": "aegis-nexus-frontend:0.12.1-working",
           "edge": "nginxinc/nginx-unprivileged:1.27.5-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0"}
@@ -43,9 +44,18 @@ def compose(args):
         return
     # skip global options (--project-directory X, --env-file X, -f X)
     i = 0
-    while i < len(args) and args[i] in ("--project-directory", "--env-file", "-f"):
+    while i < len(args) and args[i] in ("--project-directory", "--env-file", "-f", "--profile"):
         i += 2
     command, rest = args[i], args[i + 1:]
+    files = [args[n + 1] for n, a in enumerate(args[:i]) if a == "-f"]
+    with_llm = any(f.endswith("compose.cloud-llm.yaml") for f in files)
+    with_worker = any(f.endswith("compose.cloud-worker.yaml") for f in files)
+    # the api and the worker take their switches from .env (the worker overlay hands them back to it)
+    env_file = Path(os.environ["FAKE_PROJECT_DIR"]) / ".env"
+    dotenv = dict(line.split("=", 1) for line in env_file.read_text().splitlines()
+                  if "=" in line and not line.startswith("#")) if env_file.exists() else {}
+    worker_flag = dotenv.get("AEGIS_ML_WORKER_ENABLED", "false") if with_worker else "false"
+    training_flag = dotenv.get("AEGIS_ML_EXTERNAL_TRAINING_ENABLED", "false")
     if command == "config":
         if fails("config"):
             die("compose config failed")
@@ -68,20 +78,31 @@ def compose(args):
             st["events"].append("build " + " ".join(services))
             return
         if command == "up":
+            images = dict(IMAGES, ollama=os.environ.get("AEGIS_OLLAMA_IMAGE", ""), **{"ml-worker": IMAGES["api"]})
             for s in services:
                 if fails("up:" + s):
                     die(f"up {s} failed", 18)
-                if s in ("api", "frontend") and IMAGES[s] not in st["images"]:
-                    die(f"no such image: {IMAGES[s]}", 18)
-                if IMAGES[s] not in st["images"]:
-                    st["images"][IMAGES[s]] = "sha256:" + hashlib.sha256(IMAGES[s].encode()).hexdigest()
+                if s == "ollama" and not with_llm:
+                    die("no such service: ollama", 1)
+                if s == "ml-worker" and not (with_worker and "--profile" in args):
+                    die("no such service: ml-worker", 1)
+                if s in ("api", "frontend", "ollama") and images[s] not in st["images"]:
+                    die(f"no such image: {images[s]}", 18)
+                if images[s] not in st["images"]:
+                    st["images"][images[s]] = "sha256:" + hashlib.sha256(images[s].encode()).hexdigest()
                 name = SERVICES[s]
                 health = "unhealthy" if fails("unhealthy:" + name) else "healthy"
                 old = st["containers"].get(name)
-                image = st["images"][IMAGES[s]]
-                if old and old.get("image") == image and old["running"] and "--force-recreate" not in rest:
+                image = st["images"][images[s]]
+                # compose recreates a container whose image or configuration changed: here, the LLM overlay on the api
+                config = [with_llm, with_worker, worker_flag, training_flag] if s in ("api", "ml-worker") else None
+                if (old and old.get("image") == image and old["running"] and "--force-recreate" not in rest
+                        and old.get("config") == config):
                     continue  # compose keeps a container whose image and config are unchanged
-                st["containers"][name] = {"running": True, "health": health, "image": image}
+                st["containers"][name] = {"running": True, "health": health, "image": image, "tag": images[s],
+                                          "llm": with_llm and s == "api", "config": config,
+                                          "worker_flag": worker_flag,
+                                          "training_flag": training_flag if with_worker and config else None}
                 st["events"].append(f"up {s}" + (" recreate" if "--force-recreate" in rest else ""))
             return
     die("unsupported compose command: " + " ".join(sub), 99)
@@ -107,9 +128,23 @@ def inspect(args):
         print(c["health"] if c["running"] else "exited")
     elif "PortBindings" in fmt:
         print("8080/tcp 8443/tcp " if name == "aegis-edge" else "")
+    elif ".Config.Image" in fmt:
+        print(c.get("tag", ""))
+    elif ".Mounts" in fmt:
+        print("/run/secrets/app_db_password /run/secrets/ml_fingerprint_key "
+              + ("/run/secrets/ml_split_key " if fails("split-key-in-api") else ""))
+    elif ".NetworkSettings.Networks" in fmt:
+        print("aegis-internal bridge " if fails("on-wan:" + name) else "aegis-internal ")
     elif ".Config.Env" in fmt:
         secure = "false" if fails("cookie-insecure") else "true"
-        print(f"AEGIS_COOKIE_SECURE={secure}\nAEGIS_ML_WORKER_ENABLED=false\nAEGIS_LLM_DRAFT_ENABLED=false")
+        lines = [f"AEGIS_COOKIE_SECURE={secure}", f"AEGIS_ML_WORKER_ENABLED={c.get('worker_flag') or 'false'}",
+                 "AEGIS_LLM_DRAFT_ENABLED=false"]
+        if c.get("training_flag") is not None:
+            lines.append(f"AEGIS_ML_EXTERNAL_TRAINING_ENABLED={c['training_flag']}")
+        if c.get("llm") and not fails("explain-env-off"):
+            lines += ["AEGIS_LLM_EXPLAIN_ENABLED=true", "AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED=true",
+                      "AEGIS_LLM_BASE_URL=http://ollama:11434"]
+        print("\n".join(lines))
     else:
         die("unsupported inspect format: " + fmt, 99)
 
@@ -129,10 +164,29 @@ def psql(sql, st):
             st["tables"] = sorted(set(st["tables"]) | set(tables))
             st["applied"].append(path.name)
             return
+    # The v14_6b security/release check scripts also mention rolcanlogin, so they are recognised first.
     if "CHECK FAILED" in sql:
         if fails("security"):
             die("ERROR:  CHECK FAILED: simulated", 3)
         st["events"].append("security-check")
+        return
+    if "ALTER ROLE aegis_worker LOGIN" in sql:
+        st["worker_login"] = True
+        st["events"].append("worker-login")
+        return
+    if "rolcanlogin FROM pg_roles WHERE rolname = 'aegis_worker'" in sql:
+        print("t" if st.get("worker_login") and not fails("worker-nologin") else "f")
+        return
+    if "aegis_set_external_training(true" in sql:
+        if fails("training-switch"):
+            print("f")
+            return
+        st["training_switch"] = True
+        st["events"].append("training-switch-on")
+        print("t")
+        return
+    if "ml_external_training_enabled()" in sql:
+        print("t" if st.get("training_switch") else "f")
         return
     # Like PostgreSQL: a statement that names a missing table fails, even in a branch that never runs.
     if "FROM schema_migrations" in sql and not st.get("has_registry"):
@@ -189,8 +243,19 @@ def exec_(args):
             psql(sys.stdin.read(), st)
             return
         if name == "aegis-api":
-            code = command[-1]
-            if "health/ready" in code:
+            code = command[command.index("-c") + 1]
+            if "ollama:11434/api/tags" in code:  # does the API see the model? (read-only)
+                sys.exit(1 if fails("model-missing") else 0)
+            elif "ollama:11434/api/generate" in code:  # warm-up generation
+                if fails("warm-up"):
+                    die("simulated warm-up failure", 1)
+                st["events"].append("llm-warm-up")
+                print(200)
+            elif "local_endpoint" in code:  # settings the API process sees
+                print("True False x 180" if fails("explain-settings") else "True True qwen2.5:7b-instruct 300")
+            elif "/explanations" in code:  # anonymous POST: refused by authentication when the route exists
+                print(404 if fails("route-missing") else 401)
+            elif "health/ready" in code:
                 print(200)
             elif "/api/v1/version" in code:
                 print("0.16.2-working")
@@ -237,6 +302,13 @@ elif cmd == "image" and args[:1] == ["inspect"]:
     if not image_id:
         die("Error: No such image: " + image)
     print(image_id)
+elif cmd == "network" and args[:1] == ["inspect"]:
+    print("false" if fails("network-open") else "true")
+elif cmd == "run":  # the egress probe on aegis-internal (see no_egress_from_internal)
+    if fails("egress"):
+        die("egress possible", 1)
+    with State() as st:
+        st["events"].append("egress-probe")
 elif cmd == "exec":
     exec_(args)
 elif cmd == "stop":

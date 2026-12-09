@@ -73,7 +73,9 @@ jobs:
           # previous SHA of the push; empty (workflow_dispatch) or all zeros falls back to
           # the first parent of HEAD.
           AEGIS_MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python -m pytest -q -rs -p no:cacheprovider tests
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider tests
+          --ignore=tests/test_install_cloud_demo.py --ignore=tests/test_cloud_demo_overlay.py
 
       - name: Frozen OpenAPI v1.0 compatibility
         working-directory: .
@@ -1088,6 +1090,40 @@ jobs:
 
       - name: Install, certificate (double), re-run and verify
         run: sudo --preserve-env=GITHUB_ACTIONS bash deploy/cloud/ci/install-check.sh
+
+  cloud-installer-tests:
+    # The cloud demo installer test files run install_cloud_demo.sh hundreds of times on doubles
+    # (about 22 minutes for the two files); together with the rest of the suite the "Backend · pytest"
+    # job ran into its time limit, so they run here in parallel and that job ignores them. They need
+    # neither PostgreSQL nor the application (shell doubles only).
+    name: Backend · cloud installer tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-resolved.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-resolved.txt -r requirements-dev.txt
+
+      - name: pytest (cloud installer)
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q -rs -p no:cacheprovider tests/test_install_cloud_demo.py tests/test_cloud_demo_overlay.py
 
   cloud-backup:
     # PR 4: backup of the cloud demo database WITH owners and ACLs, then restore verification in a

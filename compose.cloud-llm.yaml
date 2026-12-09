@@ -1,0 +1,73 @@
+# AEGIS NEXUS — cloud demo: local LLM explanation of simulation results (opt-in, CPU only).
+#
+#   docker compose --env-file .env -f compose.yaml -f compose.backend.yaml -f compose.cloud.yaml \
+#       -f compose.cloud-llm.yaml ...
+#
+# Used only by `install_cloud_demo.sh --enable-llm` (README_DEPLOY_CLOUD_DEMO.md); the default cloud
+# install never loads it. It is layered over compose.cloud.yaml, which keeps the published ports
+# (only the edge), Secure cookies and the draft LLM switched off. Unlike compose.llm.yaml (LAN, import
+# draft, profile "llm") this file switches on the EXPLANATION of simulation results
+# (docs/llm_explain/DESIGN.md): the model only chooses statements over facts that the server
+# extracted; the answer is checked against the schema and the facts before it is released.
+#
+# Isolation (same as compose.llm.yaml): aegis-internal only ("internal: true": no egress, nothing can
+# pull weights at runtime), no published ports, read-only root FS, weights mounted read-only from a
+# directory that was filled offline (docs/llm_draft/RUNBOOK_LINUX.md), no capabilities, uid/gid 10001.
+# The image is not pinned here: AEGIS_OLLAMA_IMAGE must be a reference pinned by digest
+# (repository@sha256:...); the installer refuses anything else.
+#
+# Sized for an 8 vCPU / 32 GB host without GPU: 6 CPUs and 12 GiB for the model (qwen2.5:7b-instruct,
+# Q4_K_M needs about 6 GiB plus the context), the rest stays for postgres, api, frontend and edge.
+# The model stays loaded for 24 hours (OLLAMA_KEEP_ALIVE), so only the first request after a
+# restart pays the load time. One request at a time (OLLAMA_NUM_PARALLEL=1); the API accepts at most
+# two active explanation jobs, so a queued job still finishes inside the 300 s request timeout.
+# The API keeps explanation jobs in the memory of one process: a single uvicorn worker, and a second
+# API process refuses to start while the flag is on (advisory lock under the import directory).
+services:
+  ollama:
+    image: ${AEGIS_OLLAMA_IMAGE:?set AEGIS_OLLAMA_IMAGE to an image reference pinned by digest}
+    container_name: aegis-ollama
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /models
+      OLLAMA_KEEP_ALIVE: 24h
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NOPRUNE: "1"
+      HOME: /tmp
+    networks:
+      - aegis-internal
+    volumes:
+      # Filled offline; read-only here, so the server cannot change the weights.
+      - /var/lib/aegis-nexus/ollama/models:/models:ro,z
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: 12g
+    cpus: 6
+    pids_limit: 512
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # Overlay on the api service: the explanation switches and the local model server only.
+  # AEGIS_LLM_DRAFT_ENABLED stays false (compose.cloud.yaml); AEGIS_COOKIE_SECURE stays true.
+  api:
+    environment:
+      AEGIS_LLM_EXPLAIN_ENABLED: "true"
+      AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED: "true"
+      AEGIS_LLM_BASE_URL: http://ollama:11434
+      AEGIS_LLM_MODEL: qwen2.5:7b-instruct
+      AEGIS_LLM_TIMEOUT_SECONDS: "300"
+      AEGIS_LLM_MAX_ACTIVE_JOBS: "2"

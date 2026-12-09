@@ -16,6 +16,13 @@ set -Eeuo pipefail
 # (C3, C4, deactivation). --enable refuses without Docker SELinux support (C2, D2).
 # All C4 user actions go through the frontend :8080 from the trusted LAN (D3).
 #
+# Stack. By default the LAN deployment (compose.yaml + compose.backend.yaml [+ compose.worker.yaml]).
+# AEGIS_ACTIVATE_STACK=cloud is for the public cloud demo and is set by install_cloud_demo.sh
+# --enable-worker: every compose call then also loads compose.cloud.yaml (published ports of api and
+# frontend removed, Secure cookies) and compose.cloud-worker.yaml, plus compose.cloud-llm.yaml with
+# AEGIS_ACTIVATE_CLOUD_LLM=1, and the backup is deploy/cloud/backup.sh. Without the cloud files this
+# script would publish the API on the LAN address and turn the Secure cookie off on a public server.
+#
 # Secrets (secrets/worker_db_password, secrets/ml_split_key) are generated here,
 # owned by uid 10001, mode 0400, and never printed, logged or passed on a command
 # line. The role password reaches PostgreSQL only as a SCRAM-SHA-256 verifier,
@@ -41,8 +48,26 @@ POLL_SECONDS="${AEGIS_ACTIVATE_POLL_SECONDS:-10}"
 # Graceful drain budget: the job time limit plus a margin (plan 6.4 step 3).
 DRAIN_SECONDS="${AEGIS_ACTIVATE_DRAIN_SECONDS:-$((JOB_TIMEOUT_SECONDS + 30))}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
-BASE_FILES=(-f compose.yaml -f compose.backend.yaml)
-WORKER_FILES=(-f compose.yaml -f compose.backend.yaml -f compose.worker.yaml --profile worker)
+STACK="${AEGIS_ACTIVATE_STACK:-lan}"
+case "$STACK" in
+    lan)
+        BASE_FILES=(-f compose.yaml -f compose.backend.yaml)
+        WORKER_FILES=(-f compose.yaml -f compose.backend.yaml -f compose.worker.yaml --profile worker)
+        BACKUP_SCRIPT="$SCRIPT_DIR/aegis_backup.sh"
+        BACKUP_DIR="$BACKUP_ROOT"
+        ;;
+    cloud)
+        # compose.worker.yaml sits in both lists: its ml-worker is in the "worker" profile, so
+        # compose_base (api only) never starts it, and compose.cloud-worker.yaml needs its service.
+        CLOUD_FILES=(-f compose.yaml -f compose.backend.yaml -f compose.worker.yaml -f compose.cloud.yaml -f compose.cloud-worker.yaml)
+        if [[ "${AEGIS_ACTIVATE_CLOUD_LLM:-0}" == "1" ]]; then CLOUD_FILES+=(-f compose.cloud-llm.yaml); fi
+        BASE_FILES=("${CLOUD_FILES[@]}")
+        WORKER_FILES=("${CLOUD_FILES[@]}" --profile worker)
+        BACKUP_SCRIPT="$SCRIPT_DIR/../deploy/cloud/backup.sh"
+        BACKUP_DIR="$BACKUP_ROOT/cloud"
+        ;;
+    *) echo "ERROR: AEGIS_ACTIVATE_STACK must be lan or cloud" >&2; exit 2 ;;
+esac
 
 ARGUMENTS="$*"
 MODE=""
@@ -211,7 +236,7 @@ PY
 # Isolation of the rendered worker service (plan 5.2 step 1); also: no split key in the API.
 check_worker_config() {
     compose_worker config --format json | python3 -I -c '
-import json, sys
+import json, os, sys
 doc = json.load(sys.stdin)
 w = doc["services"]["ml-worker"]
 api = doc["services"]["api"]
@@ -237,6 +262,11 @@ need({s.get("source") for s in w.get("secrets") or []} == {"worker_db_password",
 need(not any(s.get("source") == "ml_split_key" for s in api.get("secrets") or []), "split key not mounted into the api")
 need("AEGIS_ML_SPLIT_KEY_FILE" not in (api.get("environment") or {}), "api has no split key file")
 need(w["environment"].get("AEGIS_ML_WORKER_ENABLED") == api["environment"].get("AEGIS_ML_WORKER_ENABLED"), "one flag for api and worker")
+if os.environ.get("AEGIS_ACTIVATE_STACK") == "cloud":
+    need(not api.get("ports") and not doc["services"]["frontend"].get("ports"), "api and frontend publish no port")
+    need(api["environment"].get("AEGIS_COOKIE_SECURE") == "true", "api cookies Secure")
+    need(api["environment"].get("AEGIS_LLM_DRAFT_ENABLED") == "false", "LLM draft off")
+    need(all(not svc.get("ports") for name, svc in doc["services"].items() if name != "edge"), "only the edge publishes ports")
 if problems:
     print("FAIL: worker isolation: " + "; ".join(problems))
     sys.exit(1)
@@ -252,9 +282,17 @@ for tool in docker python3 awk stat sha256sum; do
     command -v "$tool" >/dev/null || die "required tool is missing: $tool"
 done
 [[ -d "$PROJECT_DIR" && -f "$PROJECT_DIR/compose.worker.yaml" ]] || die "release tree with compose.worker.yaml not found at $PROJECT_DIR"
+if [[ "$STACK" == "cloud" ]]; then
+    [[ -f "$PROJECT_DIR/compose.cloud.yaml" && -f "$PROJECT_DIR/compose.cloud-worker.yaml" ]] \
+        || die "AEGIS_ACTIVATE_STACK=cloud needs compose.cloud.yaml and compose.cloud-worker.yaml in $PROJECT_DIR"
+    [[ "${AEGIS_ACTIVATE_CLOUD_LLM:-0}" != "1" || -f "$PROJECT_DIR/compose.cloud-llm.yaml" ]] \
+        || die "AEGIS_ACTIVATE_CLOUD_LLM=1 needs compose.cloud-llm.yaml in $PROJECT_DIR"
+fi
 [[ "$(health_of aegis-postgres)" == "healthy" ]] || die "aegis-postgres is not healthy"
-[[ "$(db "/* q:count_training_runs */ SELECT count(*) FROM ml_training_run")" == "0" ]] \
-    || die "ml_training_run is not empty; external training must not exist (stop and report)"
+if [[ "${AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS:-0}" != "1" ]]; then
+    [[ "$(db "/* q:count_training_runs */ SELECT count(*) FROM ml_training_run")" == "0" ]] \
+        || die "ml_training_run is not empty; external training must not exist (stop and report; with experimental training, AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1)"
+fi
 
 FLAG="$(flag_value)"
 ENV_KEY_ID="$(env_get AEGIS_ML_SPLIT_KEY_ID)"
@@ -505,8 +543,12 @@ if [[ "$MODE" == "enable" ]]; then
     trap restore_disabled EXIT
     trap 'exit 130' INT TERM
 
-    BACKUP_OUTPUT="$(AEGIS_PROJECT_DIR="$PROJECT_DIR" AEGIS_BACKUP_ROOT="$BACKUP_ROOT" bash "$SCRIPT_DIR/aegis_backup.sh")"
-    log "$(grep -E '^(DB_BACKUP|MANIFEST)=' <<<"$BACKUP_OUTPUT")"
+    BACKUP_OUTPUT="$(AEGIS_PROJECT_DIR="$PROJECT_DIR" AEGIS_BACKUP_ROOT="$BACKUP_DIR" bash "$BACKUP_SCRIPT")"
+    if [[ "$STACK" == "cloud" ]]; then
+        log "$(tail -n 3 <<<"$BACKUP_OUTPUT")"
+    else
+        log "$(grep -E '^(DB_BACKUP|MANIFEST)=' <<<"$BACKUP_OUTPUT")"
+    fi
     install -d -m 0700 "$BACKUP_ROOT/releases"
     (umask 077 && { echo "prepare_jobs:"; status_summary; echo "ml_training_run=0"; } \
         > "$BACKUP_ROOT/releases/pre_worker_enable_${STAMP}_aggregates.txt")
@@ -525,9 +567,13 @@ if [[ "$MODE" == "enable" ]]; then
     trap - EXIT INT TERM
     log "PASS: API enabled|ready|key_id = $API_STATE; worker NOT started"
     section "API ENABLED — the worker is still stopped"
-    log "Next (plan 6.2, through http://192.168.1.192:8080 from the trusted LAN only):"
-    log "  python3 -I scripts/v14_6b_prepare_smoke.py --phase enqueue    (201 queued, stays queued, duplicate -> 409)"
-    log "  bash scripts/v14_6b_worker_activate.sh --enable --start-worker"
+    if [[ "$STACK" == "cloud" ]]; then
+        log "Next: --enable --start-worker (install_cloud_demo.sh --enable-worker does it); the API is reached only through the edge over HTTPS."
+    else
+        log "Next (plan 6.2, through http://192.168.1.192:8080 from the trusted LAN only):"
+        log "  python3 -I scripts/v14_6b_prepare_smoke.py --phase enqueue    (201 queued, stays queued, duplicate -> 409)"
+        log "  bash scripts/v14_6b_worker_activate.sh --enable --start-worker"
+    fi
     exit 0
 fi
 
