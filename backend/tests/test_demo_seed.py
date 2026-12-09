@@ -75,9 +75,9 @@ def test_scenarios_parameters_controls_and_risks_follow_the_demo_description():
     seeds = {s["name"]: {x["component"]: (x["initial_state"], x["initial_failure_probability"]) for x in s["seeds"]}
              for s in DATA_JSON["scenarios"]}
     assert seeds["Демо: шифровальщик в СУБД ядра"] == {"db-core-1": ("failed", "0.7"), "db-core-2": ("degraded", "0.4")}
-    assert seeds["Демо: атака на шлюз банка-эквайера"] == {"acquirer-gw": ("failed", "0.5")}
-    assert seeds["Демо: компрометация периметра"] == {"fw-1": ("failed", "0.6")}
-    assert seeds["Демо: отказ электропитания ЦОД"] == {"power-ups": ("failed", "0.3")}
+    assert seeds["Демо: атака на шлюз банка-эквайера"] == {"ext-bank-gw": ("failed", "0.5")}
+    assert seeds["Демо: компрометация периметра"] == {"edge-fw-1": ("failed", "0.6")}
+    assert seeds["Демо: отказ электропитания ЦОД"] == {"inf-power": ("failed", "0.3")}
     sets = {p["name"]: p for p in DATA_JSON["parameter_sets"]}
     mc = sets["Демо: Монте-Карло 500 итераций"]
     det = sets["Демо: детерминированный расчёт"]
@@ -90,9 +90,11 @@ def test_scenarios_parameters_controls_and_risks_follow_the_demo_description():
     assert {e["parameter_name"] for e in effects} == {"failure_probability_multiplier"}
     risks = DATA_JSON["risks"]
     assert [r["code"] for r in risks] == ["DEMO-R01", "DEMO-R02", "DEMO-R03", "DEMO-R04"]
+    # исходные (самые ранние) оценки со стенда; поздняя критическая оценка DEMO-R04 добавляется fin_demo_parameters.py
+    scores = {"DEMO-R01": (2, 5, 1, 5), "DEMO-R02": (4, 3, 2, 3), "DEMO-R03": (3, 4, 2, 4), "DEMO-R04": (4, 4, 2, 4)}
     for r in risks:
         a = r["assessment"]
-        assert (a["likelihood"], a["impact"], a["residual_likelihood"], a["residual_impact"]) == (4, 4, 2, 4)
+        assert (a["likelihood"], a["impact"], a["residual_likelihood"], a["residual_impact"]) == scores[r["code"]]
         assert r["action"]["action_type"] == "mitigate" and r["category"] in seed_categories()
 
 

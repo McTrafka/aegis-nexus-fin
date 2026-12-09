@@ -497,6 +497,9 @@ def export_data(client: Client, current: dict) -> dict:
                                "source_ref": p.get("source_ref"), "observed_at": p["observed_at"],
                                "confidence": num(p["confidence"]), "verified_by_role": p.get("verified_by_role"),
                                "verification_status": p["verification_status"], "note": p.get("note")})
+    # провенанс бизнес-сервисов и зависимостей API не отдаёт (читается только по компонентам):
+    # он переносится из текущего файла данных, как и группы резервирования
+    provenance += [p for p in infra.get("provenance", []) if p.get("entity_type") != "component"]
     new_infra = {
         "schema_version": "1.0",
         "model": {"name": model["name"], "description": model["description"]},
@@ -517,6 +520,18 @@ def export_data(client: Client, current: dict) -> dict:
         "redundancy_groups": infra.get("redundancy_groups", []),
         "provenance": provenance,
     }
+    # группы резервирования API не отдаёт: они переносятся из текущего файла и должны ссылаться
+    # только на компоненты стенда, иначе файл не пройдёт импорт
+    exported_keys = set(key_of.values())
+    group_keys = {g["external_key"] for g in new_infra["redundancy_groups"]}
+    stale = sorted({m for g in new_infra["redundancy_groups"] for m in g["members"]} - exported_keys)
+    if stale:
+        raise SeedError("группы резервирования из файла данных ссылаются на компоненты, которых нет на стенде: "
+                        + ", ".join(stale) + ". Исправьте redundancy_groups в файле данных и повторите выгрузку")
+    lost = sorted(g for g in group_keys if not any(s["redundancy_group_id"] == g
+                                                   for s in new_infra["service_components"]))
+    if lost:
+        print("  предупреждение: группы резервирования без связей сервис-компонент после выгрузки: " + ", ".join(lost))
 
     scenario_items = [s for s in client.get_all("/api/v1/scenarios") if s["model_id"] == mid]
     scenario_name = {s["version_id"]: s["name"] for s in scenario_items}
@@ -606,8 +621,9 @@ def export_data(client: Client, current: dict) -> dict:
     note = current.get("_note", "")
     return {"_note": note if "СИНТЕТИЧЕСК" in note else
             "СИНТЕТИЧЕСКИЕ данные демо-стенда AEGIS NEXUS. Не описывают реальную организацию.",
-            "_exported": "Выгружено командой demo_seed.py --export (только чтение). Группы резервирования API "
-                         "не отдаёт: они перенесены из предыдущего файла.",
+            "_exported": current.get("_exported") or
+            "Выгружено командой demo_seed.py --export (только чтение). Группы резервирования и провенанс "
+            "бизнес-сервисов и зависимостей API не отдаёт: они перенесены из предыдущего файла.",
             "infrastructure": new_infra, "scenarios": scenarios, "parameter_sets": param_sets,
             "protective_controls": controls, "control_sets": control_sets,
             "demo_runs": current["demo_runs"], "risks": risks}
