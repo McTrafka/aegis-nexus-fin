@@ -97,7 +97,7 @@ class Fake:
                                     dataset_version_id="33333333-3333-4333-8333-333333333333")
                     return self.reply(200, fake.job)
                 if method == "GET" and path == f"{BASE}/versions/33333333-3333-4333-8333-333333333333":
-                    findings = [{"status": "open", "severity": "warning"}] if fake.blocking else []
+                    findings = [{"status": "open", "severity": "warning", "blocking": True}, {"status": "open", "severity": "warning", "blocking": False}] if fake.blocking else []
                     return self.reply(200, {"id": "33333333-3333-4333-8333-333333333333", "status": "profiled",
                                             "row_count": 2400, "column_count": 14, "target_column": "incident_next_30d",
                                             "findings": findings})

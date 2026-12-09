@@ -112,7 +112,7 @@ def run(client, dataset: Path, dry_run: bool, *, timeout: float = 300, poll: flo
                         f"код {job.get('failure_code')}")
     version = client.get(f"{DATASETS}/versions/{job['dataset_version_id']}")
     open_findings = [f for f in version["findings"] if f["status"] == "open"]
-    blocking = [f for f in open_findings if f["severity"] in {"warning", "critical"}]
+    blocking = [f for f in open_findings if f.get("blocking")]  # the server decides
     print(f"  проверка: {version['status']}, строк {version['row_count']}, колонок {version['column_count']}, "
           f"находок {len(version['findings'])} (блокирующих {len(blocking)}), цель {version['target_column']}")
     print(f"Страница набора: /console/risks/datasets?asset={asset['id']}&version={version['id']}")
