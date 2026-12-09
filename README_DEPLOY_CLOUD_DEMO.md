@@ -10,7 +10,7 @@
 |---|---|---|---|
 | PostgreSQL | `postgres:17-alpine` | `aegis-internal` (`internal: true`) | нет |
 | API | `aegis-nexus-api:0.16.2-working` (сборка) | `aegis-internal` + `aegis-edge` | нет |
-| Frontend | `aegis-nexus-frontend:0.12.0-working` (сборка) | `aegis-edge` | нет |
+| Frontend | `aegis-nexus-frontend:0.12.1-working` (сборка) | `aegis-edge` | нет |
 | Edge (TLS) | `nginx-unprivileged:1.27.5-alpine@sha256:65e3e85d…` | `aegis-edge` | **80, 443** |
 
 - **Миграции:** `0001`–`0014`, строго по списку с проверкой sha256 каждого файла.

@@ -28,7 +28,8 @@ export const DEFAULT_SEED = '9090';
 
 const BAD_SCENARIO_VALIDATION = new Set(['unvalidated', 'rejected']);
 
-export type RunKind = 'baseline' | 'treated';
+/** 'both' — два запуска для сравнения: без мер и с мерами (одни модель, сценарий, параметры, seed и итерации). */
+export type RunKind = 'baseline' | 'treated' | 'both';
 
 /** Модель доступна для запуска только опубликованной. */
 export const isPublishedModel = (m: Pick<ModelRead, 'status'>) => m.status === 'published';
@@ -142,7 +143,7 @@ export function resolveDraft(d: LaunchDraft, c: LaunchCatalog): ResolvedLaunch {
     model: c.models.find((m) => m.id === d.modelId),
     scenario: c.scenarios.find((s) => s.version_id === d.scenarioVersionId),
     parameterSet: c.parameterSets.find((p) => p.id === d.parameterSetId),
-    controlSet: d.kind === 'treated' ? c.controlSets.find((x) => x.id === d.controlSetId) : undefined,
+    controlSet: d.kind !== 'baseline' ? c.controlSets.find((x) => x.id === d.controlSetId) : undefined,
   };
 }
 
@@ -162,7 +163,7 @@ export function validateDraft(d: LaunchDraft, c: LaunchCatalog): LaunchIssues {
   else if (!r.scenario || !parameterSetsFor(r.scenario, c.parameterSets).some((p) => p.id === r.parameterSet!.id)) {
     issues.parameterSet = t('sim.slParamsInvalid');
   }
-  if (d.kind === 'treated') {
+  if (d.kind !== 'baseline') {
     if (!d.controlSetId) issues.controlSet = t('sim.slPickControls');
     else if (!r.controlSet || !r.scenario || !controlSetsFor(r.scenario, c.controlSets).some((x) => x.id === r.controlSet!.id)) {
       issues.controlSet = t('sim.slControlsInvalid');
@@ -189,9 +190,23 @@ export function buildRunCreate(d: LaunchDraft, c: LaunchCatalog): RunCreate | nu
     master_seed: Number(d.seed.trim()),
     include_trace: true,
   };
-  if (d.kind === 'treated' && r.controlSet) body.control_set_id = r.controlSet.id;
+  if (d.kind !== 'baseline' && r.controlSet) body.control_set_id = r.controlSet.id;
   if (r.parameterSet!.mode === 'monte_carlo' && d.iterations.trim() !== '') body.iterations = Number(d.iterations.trim());
   return body;
+}
+
+/**
+ * Пара запросов для режима «оба запуска»: baseline — то же тело без control_set_id.
+ * Правила сопоставимости сравнения (модель, сценарий, набор параметров, seed, итерации) соблюдаются,
+ * потому что тела различаются только набором мер.
+ */
+export function buildRunPair(d: LaunchDraft, c: LaunchCatalog): { baseline: RunCreate; treated: RunCreate } | null {
+  if (d.kind !== 'both') return null;
+  const treated = buildRunCreate(d, c);
+  if (!treated) return null;
+  const baseline: RunCreate = { ...treated };
+  delete baseline.control_set_id;
+  return { baseline, treated };
 }
 
 /** Стабильный отпечаток тела — для повторного использования Idempotency-Key только при том же теле. */
@@ -203,7 +218,7 @@ export function bodyFingerprint(body: RunCreate): string {
 // ---------- предзаполнение (повтор запуска, сопоставимый запуск) ----------
 
 /** Параметры адреса /workspace/simulations/new для повторного или сопоставимого запуска. */
-export function draftParamsFromRun(run: RunRead, kind: RunKind): URLSearchParams {
+export function draftParamsFromRun(run: RunRead, kind: Exclude<RunKind, 'both'>): URLSearchParams {
   const p = new URLSearchParams({
     model: run.model_id,
     scenario: run.scenario_version_id,

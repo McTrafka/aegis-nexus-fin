@@ -141,14 +141,14 @@ def test_installer_verifies_itself_the_release_line_and_the_baseline() -> None:
 
 
 def test_versions_and_image_tags() -> None:
-    # Since install_frontend_0_12_0.sh the compose tag and package version are 0.12.0-working; the 0.6.1
+    # Since install_frontend_0_12_1.sh the compose tag and package version are 0.12.1-working; the 0.6.1
     # installer itself is published and unchanged (it still targets 0.6.1-working).
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
+    assert "image: aegis-nexus-frontend:0.12.1-working" in backend
     assert f"image: {API_IMAGE}" in backend and "AEGIS_APP_VERSION: 0.16.2-working" in backend
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.0-working"
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.1-working"
     # The OpenAPI contract of the frontend is unchanged.
     assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.16.0-working.json", "contract/openapi-0.17.0-working.json", "contract/openapi-0.18.0-working.json", "contract/openapi-0.19.0-working.json", "contract/openapi-0.20.0-working.json", "contract/openapi-0.21.0-working.json", "contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))  # 0.17.0: LLM draft
     assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.16.0-working", "0.17.0-working", "0.18.0-working", "0.19.0-working", "0.20.0-working", "0.21.0-working", "0.22.0-working", "0.23.0-working"))
@@ -290,8 +290,8 @@ def server(tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         data = (ROOT / name).read_bytes()
         if name == "frontend/package.json":
-            # The working tree is at 0.12.0-working; the 0.6.1 release commit carried 0.6.1-working.
-            data = data.replace(b'"version": "0.12.0-working"', b'"version": "0.6.1-working"')
+            # The working tree is at 0.12.1-working; the 0.6.1 release commit carried 0.6.1-working.
+            data = data.replace(b'"version": "0.12.1-working"', b'"version": "0.6.1-working"')
         target.write_bytes(data)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "frontend 0.6.1")

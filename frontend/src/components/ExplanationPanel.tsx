@@ -51,7 +51,8 @@ function Result({ data }: { data: ExplanationJobRead }) {
   );
 }
 
-export function ExplanationPanel({ runId }: { runId: string }) {
+/** hideWhenDisabled: рабочая панель не показывает карточку, если объяснение выключено на сервере (в консоли она остаётся). */
+export function ExplanationPanel({ runId, hideWhenDisabled = false }: { runId: string; hideWhenDisabled?: boolean }) {
   const caps = useSimulationCapabilities();
   const create = useExplainCreate(runId);
   const [jobId, setJobId] = useState('');
@@ -69,6 +70,7 @@ export function ExplanationPanel({ runId }: { runId: string }) {
     now: job.dataUpdatedAt || job.errorUpdatedAt || Date.now(),
   });
   const waiting = view.kind === 'waiting';
+  if (hideWhenDisabled && view.kind === 'disabled') return null;
 
   const start = () => {
     setJobId('');

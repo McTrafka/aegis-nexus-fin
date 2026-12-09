@@ -6,6 +6,7 @@ import spec from '../../contract/openapi-0.23.0-working.json';
 import {
   bodyFingerprint,
   buildRunCreate,
+  buildRunPair,
   controlSetsFor,
   DEFAULT_SEED,
   draftFromParams,
@@ -179,6 +180,19 @@ describe('тело POST /simulation-runs', () => {
     expect(post(body).errors).toEqual([]);
     const allowed = (spec as unknown as { components: { schemas: { RunCreate: { properties: Record<string, unknown> } } } }).components.schemas.RunCreate.properties;
     expect(Object.keys(body).every((k) => k in allowed)).toBe(true);
+  });
+
+  it('both: два тела отличаются только набором мер; оба проходят контракт', () => {
+    const pair = buildRunPair(good({ kind: 'both', controlSetId: ID(71), iterations: '150', seed: '42' }), catalog)!;
+    expect(pair.baseline).toEqual({ scenario_version_id: ID(51), parameter_set_version_id: ID(61), master_seed: 42, include_trace: true, iterations: 150 });
+    expect(pair.treated).toEqual({ ...pair.baseline, control_set_id: ID(71) });
+    expect(post(pair.baseline).errors).toEqual([]);
+    expect(post(pair.treated).errors).toEqual([]);
+    // без набора мер парный запуск невозможен
+    expect(validateDraft(good({ kind: 'both' }), catalog).controlSet).toBeTruthy();
+    expect(buildRunPair(good({ kind: 'both' }), catalog)).toBeNull();
+    // для одиночных режимов пары нет
+    expect(buildRunPair(good({ kind: 'treated', controlSetId: ID(71) }), catalog)).toBeNull();
   });
 
   it('deterministic: iterations не отправляется (backend отвечает 422)', () => {

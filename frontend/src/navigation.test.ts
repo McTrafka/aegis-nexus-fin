@@ -128,7 +128,12 @@ describe('раздел и хлебные крошки по адресу', () => 
   it('учитывают контур, раздел и подраздел', () => {
     expect(breadcrumbs('/workspace')).toEqual([{ label: 'Рабочая панель' }]);
     expect(breadcrumbs('/workspace/simulations/new')).toEqual([{ label: 'Рабочая панель', to: '/workspace' }, { label: 'Новый запуск' }]);
-    expect(breadcrumbs('/workspace/simulations/abc')).toEqual([{ label: 'Рабочая панель', to: '/workspace' }]);
+    expect(breadcrumbs('/workspace/simulations/abc12345-0000')).toEqual([
+      { label: 'Рабочая панель', to: '/workspace' },
+      { label: 'Запуски', plain: true },
+      { label: 'Запуск abc12345', detail: true },
+    ]);
+    expect(breadcrumbs('/workspace/simulations/abc12345-0000', { runsHref: '/console/simulation/runs' })[1]).toEqual({ label: 'Запуски', to: '/console/simulation/runs' });
     expect(breadcrumbs('/console')).toEqual([{ label: 'Техническая консоль' }]);
     expect(breadcrumbs('/console/simulation')).toEqual([{ label: 'Техническая консоль', to: '/console' }, { label: 'Моделирование' }]);
     expect(breadcrumbs('/console/simulation/runs')).toEqual([

@@ -9,7 +9,7 @@
 #   ... bash install_cloud_demo.sh --verify               # read-only post-install checks
 #   optional: --harden-ssh (sshd drop-in: keys only; reload, never restart)
 #
-# Stack: PostgreSQL 17, API 0.16.2-working, frontend 0.12.0-working, migrations 0001-0018, the
+# Stack: PostgreSQL 17, API 0.16.2-working, frontend 0.12.1-working, migrations 0001-0018, the
 # cloud overlay (compose.cloud.yaml) with the edge proxy as the only published service (80/443).
 # The prepare worker and the LLM draft stay off; compose.worker.yaml and compose.llm.yaml are
 # never used. Secrets are generated once into files (0600), never passed as arguments, never
@@ -23,7 +23,7 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 readonly SCRIPT_VERSION="cloud-demo-install-1"
 readonly API_VERSION="0.16.2-working"
 readonly API_IMAGE="aegis-nexus-api:0.16.2-working"
-readonly FRONTEND_IMAGE="aegis-nexus-frontend:0.12.0-working"
+readonly FRONTEND_IMAGE="aegis-nexus-frontend:0.12.1-working"
 readonly POSTGRES_IMAGE="postgres:17-alpine"
 readonly EDGE_IMAGE="nginxinc/nginx-unprivileged:1.27.5-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0"
 readonly CONTRACT_FILE="frontend/contract/openapi-0.23.0-working.json"
@@ -315,7 +315,7 @@ verify_release_tree() {
     grep -qx "    image: $FRONTEND_IMAGE" "$PROJECT_DIR/compose.backend.yaml" || fail "compose.backend.yaml does not use $FRONTEND_IMAGE"
     grep -qx "    image: $POSTGRES_IMAGE" "$PROJECT_DIR/compose.yaml" || fail "compose.yaml does not use $POSTGRES_IMAGE"
     grep -qx "    image: $EDGE_IMAGE" "$PROJECT_DIR/compose.cloud.yaml" || fail "compose.cloud.yaml does not pin the edge image"
-    grep -q "\"version\": \"0.12.0-working\"" "$PROJECT_DIR/frontend/package.json" || fail "frontend/package.json is not 0.12.0-working"
+    grep -q "\"version\": \"0.12.1-working\"" "$PROJECT_DIR/frontend/package.json" || fail "frontend/package.json is not 0.12.1-working"
     grep -q "contract/${CONTRACT_FILE##*/}" "$PROJECT_DIR/frontend/package.json" || fail "frontend types are not generated from $CONTRACT_FILE"
     ok "release tree: files, migration checksums (${#MIGRATIONS[@]}), image versions, contract"
 }

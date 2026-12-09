@@ -27,7 +27,7 @@ backend, Docker, Release ×4, Cloud demo ×3, edge overlay, secret scan, governa
 |---|---|---|
 | API (`/api/v1/version`) | `0.16.2-working` | `0.16.2-working` |
 | Контракт OpenAPI | `0.19.0-working` (`openapi-v1.10.json`) | `0.16.0-working` |
-| Frontend | `0.12.0-working` | `0.9.0-working` |
+| Frontend | `0.12.1-working` | `0.9.0-working` |
 | Миграции | `0001`–`0014` (следующая `0015`) | `0001`–`0014` |
 
 Версия приложения и версия контракта ведутся раздельно намеренно (комментарий в `settings.py`): `app_version` привязана к образу,

@@ -242,14 +242,20 @@ export function sectionForPath(sections: NavSection[], pathname: string): NavSec
 export interface Crumb {
   label: string;
   to?: string;
+  /** Промежуточная крошка без ссылки (раздела-списка в этом контуре нет): не отмечается как текущая страница. */
+  plain?: boolean;
+  /** Крошка-уточнение (конкретный запуск): в заголовок вкладки не входит, он берёт её из detail. */
+  detail?: boolean;
 }
+
+const WORKSPACE_RUN_PATH = /^\/workspace\/simulations\/([^/]+)$/;
 
 /**
  * Хлебные крошки: контур → раздел → подраздел. Крошка текущей страницы — без ссылки; на
  * вложенной странице (например, карточке запуска) последняя крошка ведёт к списку.
  * Подраздел, совпадающий с адресом раздела, не повторяется.
  */
-export function breadcrumbs(pathname: string): Crumb[] {
+export function breadcrumbs(pathname: string, opts: { runsHref?: string | null } = {}): Crumb[] {
   const contour = contourForPath(pathname);
   if (!contour) return [];
   const c = CONTOUR[contour];
@@ -261,6 +267,12 @@ export function breadcrumbs(pathname: string): Crumb[] {
       .filter((i) => i.to !== sec.to && under(pathname, i.to))
       .sort((a, b) => b.to.length - a.to.length)[0];
     if (item) out.push({ label: item.label, to: item.to });
+  }
+  // карточка запуска: Рабочая панель › Запуски › Запуск <id> (список запусков — в консоли, если он доступен)
+  const run = WORKSPACE_RUN_PATH.exec(pathname);
+  if (run && run[1] !== 'new') {
+    out.push(opts.runsHref ? { label: t('common.crumbRuns'), to: opts.runsHref } : { label: t('common.crumbRuns'), plain: true });
+    out.push({ label: t('common.runTitle', { id: run[1].slice(0, 8) }), detail: true });
   }
   return out.map((c) => (c.to === pathname ? { label: c.label } : c));
 }
@@ -278,7 +290,8 @@ export const APP_TITLE = 'AEGIS NEXUS';
 export function pageTitle(pathname: string, detail?: string | null): string {
   const crumbs = breadcrumbs(pathname);
   if (!crumbs.length) return APP_TITLE;
-  const labels = crumbs.length > 1 ? crumbs.slice(1) : crumbs;
+  const shown = crumbs.filter((c) => !c.plain && !c.detail);
+  const labels = shown.length > 1 ? shown.slice(1) : shown;
   const base = `${[...labels].reverse().map((c) => c.label).join(' · ')} · ${APP_TITLE}`;
   return detail ? `${detail} · ${base}` : base;
 }
