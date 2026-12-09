@@ -632,7 +632,7 @@ done
 for marker in "${STALE_MARKERS[@]}"; do
     if bundle_has "$marker"; then fail "frontend bundle still contains the stale string $marker"; fi
 done
-log "PASS: bundle contains the Workspace/Console routes, the V14.6b client, the 0.6.1 health/version labels, the 0.7.0 Workspace Stage 2 screens, the 0.8.0 Workspace Stage 3 risk screens, the 0.9.0 Workspace Infrastructure screen, the 0.10.0 map text and minutes, the 0.11.0 language switch, the 0.11.1 translated server messages, the 0.11.2 demo data in EN/KK the 0.12.0 FIN-1.0 financial screens and the 0.12.1 financial data in the Workspace panel; no stale strings"
+log "PASS: bundle contains the Workspace/Console routes, the V14.6b client, the 0.6.1 health/version labels, the 0.7.0 Workspace Stage 2 screens, the 0.8.0 Workspace Stage 3 risk screens, the 0.9.0 Workspace Infrastructure screen, the 0.10.0 map text and minutes, the 0.11.0 language switch, the 0.11.1 translated server messages, the 0.11.2 demo data in EN/KK, the 0.12.0 FIN-1.0 financial screens and the 0.12.1 financial data in the Workspace panel; no stale strings"
 
 if [[ "$EDGE" == "1" ]]; then
     echo "--- site through the edge ---"
