@@ -208,6 +208,27 @@ docker exec -it aegis-api python -m aegis_nexus.cli.create_admin --actor <пер
   docker compose --project-directory /opt/aegis-nexus --env-file /opt/aegis-nexus/.env -f /opt/aegis-nexus/compose.yaml -f /opt/aegis-nexus/compose.backend.yaml -f /opt/aegis-nexus/compose.cloud.yaml down
   ```
   Затем каталоги `/opt/aegis-nexus` и `/var/lib/aegis-nexus` удаляются вручную, после проверки путей.
+- **`aegis-frontend` unhealthy на шаге `[API AND FRONTEND]`, в логе `20-envsubst-on-templates.sh: can't open /etc/nginx/templates/default.conf.template: Permission denied`.**
+  - Причина: старые версии установщика клонировали релиз под `umask 077`, и файлы в `/opt/aegis-nexus` получали режим 0600 (каталоги 0700). `COPY nginx.conf` переносил этот режим в образ, а nginx работает не от root и не мог прочитать шаблон. Начиная с исправления релиз клонируется под `umask 022` (секреты, `.env`, состояние и логи остаются 0600/0700), в `frontend/Dockerfile` стоит `COPY --chmod=0644`, а при повторном запуске установщик выставляет чтение для остальных только git-отслеживаемым файлам и их каталогам (`secrets/`, `.env`, `import/` не затрагиваются).
+  - Если сбой случился на **чистом** хосте (администраторов и данных ещё нет), самый простой путь — убрать всё, что создал неудавшийся прогон, и запустить установщик нового релизного коммита с нуля. Установщик создаёт до шага `[API AND FRONTEND]` только: клон в `/opt/aegis-nexus`, секреты и `.env`, каталоги в `/var/lib/aegis-nexus` (`postgres/data`, `cloud-install` с файлом состояния, `ml-quarantine`, `acme-webroot`), контейнер `aegis-postgres` (миграции 0001–0018 применены), роль `aegis_app`, образы `aegis-nexus-api:0.16.2-working` и `aegis-nexus-frontend:0.12.1-working`, контейнеры `aegis-api` и `aegis-frontend`, сети `aegis-internal` и `aegis-nexus_aegis-edge`. Шаги edge, сертификат, systemd-таймер и firewall идут **после** `[API AND FRONTEND]` и в этом прогоне не выполнялись; `--preflight` и `--dry-run` ничего не меняют.
+  - Проверьте, что это именно такой случай (все четыре команды должны ничего не напечатать; иначе остановитесь и ничего не удаляйте):
+    ```bash
+    grep -E '^completed=' /var/lib/aegis-nexus/cloud-install/state
+    systemctl list-unit-files 'aegis-certbot-renew.*' --no-legend
+    ls /var/lib/aegis-nexus/edge-tls 2>&1 | grep -v 'No such file'
+    docker ps -a --format '{{.Names}}' | grep -E '^aegis-(edge|ml-worker|ollama)$'
+    ```
+  - Очистка (по порядку; под root):
+    ```bash
+    cd /
+    docker compose --project-directory /opt/aegis-nexus --env-file /opt/aegis-nexus/.env -f /opt/aegis-nexus/compose.yaml -f /opt/aegis-nexus/compose.backend.yaml -f /opt/aegis-nexus/compose.cloud.yaml down
+    docker rmi aegis-nexus-api:0.16.2-working aegis-nexus-frontend:0.12.1-working
+    rm -rf -- /opt/aegis-nexus /var/lib/aegis-nexus
+    docker ps -a --format '{{.Names}}' | grep '^aegis-'; docker network ls --format '{{.Name}}' | grep '^aegis-'
+    ```
+    `down` останавливает и удаляет контейнеры и сети проекта (данные лежат в bind-каталоге `/var/lib/aegis-nexus/postgres`, а не в томе Docker; `down` без `-v` ничего не удаляет сверх этого). Последняя команда должна быть пустой; если осталась сеть или контейнер `aegis-*`, удалите их вручную (`docker rm -f <имя>`, `docker network rm <имя>`). Образ `postgres:17-alpine` и каталог логов `/var/log/aegis-nexus` оставляют: установщик их не пересоздаёт, а логи нужны для диагностики. Правила firewall и sshd на этом этапе установщик не менял, их трогать не нужно.
+  - После этого `bash install_cloud_demo.sh --dry-run` должен показать `installation state: fresh`. Скачайте установщик нового релизного коммита (раздел 4), задайте `AEGIS_RELEASE_COMMIT` на него и запустите установку с шага 3 таблицы раздела 5. Пока работа ведётся на старом коммите, повторный запуск с ним приведёт к той же ошибке.
+  - Если на хосте уже есть администраторы или данные, этот способ не применять: сначала бэкап (раздел 10), затем решение принимает архитектор.
 - **Бэкап с владельцами и ACL и пробное восстановление** — раздел 10. Пока для текущего релиза нет свежей копии с `RESTORE VERIFY: PASS`, стенд не используется для данных, которые нельзя потерять.
 
 ## 9. Ограничения, проверяемые только на чистом Rocky 9 / AlmaLinux 9

@@ -861,18 +861,49 @@ on_failure() {
     exit "$code"
 }
 
+# A tree created by an earlier run under umask 077 has files 0600 / directories 0700: the nginx template and
+# other COPY sources would be unreadable for the non-root container users. Only Git-tracked regular files
+# get group/other read and their directories (and the project directory) group/other read+search. Untracked
+# paths (.env, secrets/, import/), symlinks and .git are never touched. Idempotent.
+normalize_tree_permissions() {
+    git -C "$PROJECT_DIR" ls-files -z | python3 -c '
+import os, stat, sys
+root = sys.argv[1]
+dirs = {root}
+for rel in sys.stdin.buffer.read().split(b"\0"):
+    if not rel:
+        continue
+    path = os.path.join(root.encode(), rel)
+    st = os.lstat(path)
+    if stat.S_ISREG(st.st_mode):
+        os.chmod(path, stat.S_IMODE(st.st_mode) | 0o044)
+    parent = os.path.dirname(rel)
+    while parent:
+        dirs.add(os.path.join(root.encode(), parent))
+        parent = os.path.dirname(parent)
+for d in dirs:
+    st = os.lstat(d)
+    if stat.S_ISDIR(st.st_mode):
+        os.chmod(d, stat.S_IMODE(st.st_mode) | 0o055)
+' "$PROJECT_DIR" || fail "could not normalise permissions of the release tree"
+}
+
 step_checkout() {
     section "CHECKOUT"
     if [[ "$INSTALL_KIND" == fresh ]]; then
         install -d -m 0755 "$(dirname "$PROJECT_DIR")"
-        git clone --quiet --no-checkout "$REPO_URL" "$PROJECT_DIR" || fail "git clone failed"
+        # The release tree is public source that the non-root container users (nginx, uid 10001) must be able
+        # to read after COPY: it is created under umask 022 (files 0644, directories 0755). Everything
+        # else (secrets, .env, state, logs) keeps the global umask 077 and explicit modes.
+        ( umask 022; git clone --quiet --no-checkout "$REPO_URL" "$PROJECT_DIR" ) || fail "git clone failed"
     fi
     git -C "$PROJECT_DIR" cat-file -e "$RELEASE^{commit}" 2>/dev/null || fail "commit $RELEASE is not in $REPO_URL"
     git -C "$PROJECT_DIR" merge-base --is-ancestor "$RELEASE" refs/remotes/origin/main \
         || fail "commit $RELEASE is not in origin/main"
     if [[ "$INSTALL_KIND" == fresh ]]; then
-        git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --detach "$RELEASE" || fail "git checkout failed"
+        ( umask 022; git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --detach "$RELEASE" ) || fail "git checkout failed"
     fi
+    normalize_tree_permissions
     [[ "$(git -C "$PROJECT_DIR" rev-parse HEAD)" == "$RELEASE" ]] || fail "HEAD is not $RELEASE"
     installer_matches_release || fail "this installer ($SELF, sha256 $(sha256sum "$SELF" | cut -d' ' -f1)) differs from install_cloud_demo.sh in $RELEASE"
     local unexpected; unexpected="$(checkout_unexpected)"

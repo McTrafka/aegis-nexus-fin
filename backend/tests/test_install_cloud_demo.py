@@ -691,6 +691,61 @@ def test_installer_is_strict_and_never_removes_trees() -> None:
     assert not re.search(r"^\s*(\.|source)\s", text, re.M)
 
 
+def _tracked(project: Path) -> list[Path]:
+    names = subprocess.run(["git", "-C", str(project), "ls-files", "-z"], capture_output=True, check=True).stdout.split(b"\0")
+    return [project / n.decode() for n in names if n]
+
+
+def test_release_tree_is_world_readable_and_secrets_stay_private(host: Host) -> None:
+    """Regression: the installer's umask 077 made the clone 0600/0700; nginx-unprivileged could not read the template."""
+    host.install()
+    for path in _tracked(host.project):
+        assert stat.S_IMODE(path.stat().st_mode) & 0o044 == 0o044, path
+        for parent in [path.parent, *path.parents]:
+            if parent == host.project.parent:
+                break
+            assert stat.S_IMODE(parent.stat().st_mode) & 0o055 == 0o055, parent
+    assert stat.S_IMODE((host.project / "frontend" / "nginx.conf").stat().st_mode) & 0o044 == 0o044
+    assert stat.S_IMODE((host.project / ".env").stat().st_mode) == 0o600
+    assert stat.S_IMODE((host.project / "secrets").stat().st_mode) == 0o700
+    assert stat.S_IMODE((host.project / "import").stat().st_mode) == 0o700
+    for name, mode in (("postgres_admin_password", 0o600), ("app_db_password", 0o400), ("ml_fingerprint_key", 0o400)):
+        assert stat.S_IMODE((host.project / "secrets" / name).stat().st_mode) == mode, name
+    assert stat.S_IMODE((host.state / "cloud-install" / "state").stat().st_mode) == 0o600
+
+
+def test_rerun_repairs_a_tree_created_with_umask_077_and_touches_nothing_else(host: Host) -> None:
+    """A tree from an older run (files 0600, directories 0700) is normalised: tracked paths only."""
+    host.install()
+    tracked = _tracked(host.project)
+    for path in tracked:
+        path.chmod(0o700 if os.access(path, os.X_OK) else 0o600)
+    for directory in {p.parent for p in tracked if p.parent != host.project}:
+        directory.chmod(0o700)
+    host.project.chmod(0o700)
+    untouched = {name: stat.S_IMODE((host.project / name).stat().st_mode)
+                 for name in ("secrets", "import", ".env", "secrets/app_db_password", "secrets/postgres_admin_password")}
+    host.install()
+    assert (host.project / "frontend" / "nginx.conf").stat().st_mode & 0o044 == 0o044
+    assert stat.S_IMODE((host.project / "frontend").stat().st_mode) & 0o055 == 0o055
+    assert stat.S_IMODE(host.project.stat().st_mode) & 0o055 == 0o055
+    assert {name: stat.S_IMODE((host.project / name).stat().st_mode) for name in untouched} == untouched
+    assert untouched[".env"] == 0o600 and untouched["secrets"] == 0o700
+
+
+def test_release_tree_is_cloned_under_umask_022_and_the_template_is_chmodded() -> None:
+    text = INSTALLER.read_text(encoding="utf-8")
+    assert text.index("umask 077") < text.index("umask 022")
+    assert '( umask 022; git clone --quiet --no-checkout "$REPO_URL" "$PROJECT_DIR" )' in text
+    assert '( umask 022; git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --detach "$RELEASE" )' in text
+    assert "normalize_tree_permissions" in text
+    dockerfile = (ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY --chmod=0644 nginx.conf /etc/nginx/templates/default.conf.template" in dockerfile
+    assert dockerfile.startswith("# syntax=docker/dockerfile:")
+    ci = (ROOT / "deploy" / "cloud" / "ci" / "install-check.sh").read_text(encoding="utf-8")
+    assert "--user 101" in ci and "/etc/nginx/templates/default.conf.template" in ci
+
+
 def test_installer_pins_the_release_migrations() -> None:
     text = INSTALLER.read_text(encoding="utf-8")
     pins = re.findall(r'"([^"|]+\.sql)\|([vt]:[\w-]+)\|([0-9a-f]{64})"', text)

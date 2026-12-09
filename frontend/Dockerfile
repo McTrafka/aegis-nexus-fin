@@ -27,7 +27,8 @@ RUN npm run test && npm run build
 # Статика раздаётся nginx; /api проксируется на backend, поэтому
 # браузер видит один origin (cookie-сессия + CSRF работают без CORS).
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
-COPY nginx.conf /etc/nginx/templates/default.conf.template
+# --chmod: the build context may be 0600 (installer umask); nginx-unprivileged is not root.
+COPY --chmod=0644 nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 ENV AEGIS_API_UPSTREAM=http://api:8000
 EXPOSE 8080
