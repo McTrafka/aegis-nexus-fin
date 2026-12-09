@@ -258,13 +258,13 @@ def code() -> str:
 
 
 def published_as(name: str, version: str) -> bytes:
-    """A file as an earlier release pinned it: since install_frontend_0_12_0.sh the working tree is at 0.12.0-working; the 0.11.0 release pinned 0.11.0-working, the 0.10.0 release
+    """A file as an earlier release pinned it: since install_frontend_0_12_1.sh the working tree is at 0.12.1-working; the 0.11.0 release pinned 0.11.0-working, the 0.10.0 release
     pinned 0.10.0-working."""
     data = (ROOT / name).read_bytes()
     if name == "frontend/package.json":
-        return data.replace(b'"version": "0.12.0-working"', f'"version": "{version}"'.encode())
+        return data.replace(b'"version": "0.12.1-working"', f'"version": "{version}"'.encode())
     if name == "compose.backend.yaml":
-        return data.replace(b"image: aegis-nexus-frontend:0.12.0-working", f"image: aegis-nexus-frontend:{version}".encode())
+        return data.replace(b"image: aegis-nexus-frontend:0.12.1-working", f"image: aegis-nexus-frontend:{version}".encode())
     return data
 
 
@@ -333,15 +333,15 @@ def test_no_grep_q_at_the_end_of_a_pipeline() -> None:
 
 def test_versions_and_image_tags() -> None:
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    # Since install_frontend_0_12_0.sh the compose tag and package version are 0.12.0-working; the 0.11.0
+    # Since install_frontend_0_12_1.sh the compose tag and package version are 0.12.1-working; the 0.11.0
     # installer itself is published and unchanged (it still targets 0.11.0-working).
-    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
+    assert "image: aegis-nexus-frontend:0.12.1-working" in backend
     assert f"image: {NEW_FRONTEND}".encode() in published_0_11_0("compose.backend.yaml")
     assert f"image: {OLD_FRONTEND}".encode() in published_0_10_0("compose.backend.yaml")
     assert f"image: {API_IMAGE}" in backend and "AEGIS_APP_VERSION: 0.16.2-working" in backend
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.0-working"
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.12.1-working"
     # The frontend is built against the contract 0.22.0-working although /api/v1/version still says 0.16.2-working.
     assert any(c in package["scripts"]["gen:api"] for c in ("contract/openapi-0.22.0-working.json", "contract/openapi-0.23.0-working.json"))
     assert any(f'"{v}"' in (ROOT / "frontend" / "src" / "api" / "contractVersion.ts").read_text(encoding="utf-8") for v in ("0.22.0-working", "0.23.0-working"))

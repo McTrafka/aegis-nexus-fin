@@ -21,7 +21,7 @@ record("docker", argv)
 
 SERVICES = {"postgres": "aegis-postgres", "api": "aegis-api", "frontend": "aegis-frontend", "edge": "aegis-edge"}
 IMAGES = {"postgres": "postgres:17-alpine", "api": "aegis-nexus-api:0.16.2-working",
-          "frontend": "aegis-nexus-frontend:0.12.0-working",
+          "frontend": "aegis-nexus-frontend:0.12.1-working",
           "edge": "nginxinc/nginx-unprivileged:1.27.5-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0"}
 MIGRATIONS = {
     "0001_foundation.up.sql": (["0001"], []), "0002_simulation.up.sql": (["0002"], []),

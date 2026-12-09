@@ -61,8 +61,8 @@ def test_hotfix_installer_stays_pinned_to_the_0_16_1_release() -> None:
     text = installer()
     assert 'assert version == "0.16.1-working", version' in text
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    # frontend 0.12.0-working since install_frontend_0_12_0.sh; this installer keeps the running frontend
-    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
+    # frontend 0.12.1-working since install_frontend_0_12_1.sh; this installer keeps the running frontend
+    assert "image: aegis-nexus-frontend:0.12.1-working" in backend
 
 
 def test_only_the_api_is_built_and_recreated_and_the_worker_stays_off() -> None:

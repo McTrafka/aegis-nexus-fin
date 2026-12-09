@@ -316,7 +316,7 @@ def test_dry_run_prints_the_exact_plan_and_changes_nothing(host: Host) -> None:
     assert done.returncode == 0, done.output
     out = done.output
     assert f"release: {host.sha}" in out
-    for image in ("postgres:17-alpine", "aegis-nexus-api:0.16.2-working", "aegis-nexus-frontend:0.12.0-working",
+    for image in ("postgres:17-alpine", "aegis-nexus-api:0.16.2-working", "aegis-nexus-frontend:0.12.1-working",
                   "nginxinc/nginx-unprivileged:1.27.5-alpine@sha256:65e3e85d"):
         assert image in out
     order = [m for m in re.findall(r"plan: migration (\S+)", out)]
@@ -377,7 +377,7 @@ def test_fresh_install_without_certificate_stops_in_bootstrap(host: Host) -> Non
     recorded = host.install_state()
     assert recorded["image_commit"] == host.sha
     assert recorded["image_api"] == st["images"]["aegis-nexus-api:0.16.2-working"] == st["containers"]["aegis-api"]["image"]
-    assert recorded["image_frontend"] == st["images"]["aegis-nexus-frontend:0.12.0-working"] == st["containers"]["aegis-frontend"]["image"]
+    assert recorded["image_frontend"] == st["images"]["aegis-nexus-frontend:0.12.1-working"] == st["containers"]["aegis-frontend"]["image"]
     # evidence and logs: 0600 files in a 0700 directory, without secrets
     log_dirs = list(host.logs.glob("cloud-install-*"))
     assert len(log_dirs) == 1 and stat.S_IMODE(log_dirs[0].stat().st_mode) == 0o700
@@ -729,7 +729,7 @@ def test_ci_jobs_run_the_installer_checks() -> None:
 
 # ------------------------------------------------------------------------- 1. image provenance
 
-API_TAG, FRONTEND_TAG = "aegis-nexus-api:0.16.2-working", "aegis-nexus-frontend:0.12.0-working"
+API_TAG, FRONTEND_TAG = "aegis-nexus-api:0.16.2-working", "aegis-nexus-frontend:0.12.1-working"
 
 
 def test_fresh_install_never_trusts_existing_tags(host: Host) -> None:

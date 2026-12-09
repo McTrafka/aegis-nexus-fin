@@ -69,8 +69,8 @@ def test_c1_installer_stays_pinned_to_the_0_16_0_release() -> None:
     text = installer()
     assert 'assert version == "0.16.0-working", version' in text
     backend = (ROOT / "compose.backend.yaml").read_text(encoding="utf-8")
-    # frontend 0.12.0-working since install_frontend_0_12_0.sh; this installer keeps the running frontend
-    assert "image: aegis-nexus-frontend:0.12.0-working" in backend
+    # frontend 0.12.1-working since install_frontend_0_12_1.sh; this installer keeps the running frontend
+    assert "image: aegis-nexus-frontend:0.12.1-working" in backend
 
 
 def test_c1_never_installs_or_starts_the_worker() -> None:
