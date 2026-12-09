@@ -60,7 +60,13 @@ class State:
         self.keys: dict[str, tuple[str, dict]] = {}
         codes = risk_codes if risk_codes is not None else DATA_JSON["risk_codes"]
         self.risks = {f"r{i}": {"id": f"r{i}", "code": c, "model_id": MODEL_ID, "source_run_id": OLD_RUN,
-                                "latest_inherent_score": 12, "version_no": 1} for i, c in enumerate(codes)}
+                                "latest_inherent_score": 12, "version_no": 1, "owner_user_id": None}
+                       for i, c in enumerate(codes)}
+        # история оценок (новые первыми); частоты у каждого риска свои — их скрипт обязан сохранить
+        self.assessments = {rid: [{"id": f"a-{rid}", "likelihood": 4, "impact": 4, "residual_likelihood": 3,
+                                   "residual_impact": 3, "rationale": "исходная", "annual_frequency": f"{i + 1}.5",
+                                   "residual_annual_frequency": f"{i + 1}.25", "inherent_band": "high",
+                                   "residual_band": "medium"}] for i, rid in enumerate(self.risks)}
 
     def financial_snapshot(self):
         return {"total": {"loss_kzt": "9250000.00"}} if any(s["row"] for s in self.services.values()) else None
@@ -141,6 +147,13 @@ def make_server(state: State):
                     state.keys[key] = (run_id, body)
                 return self.send(202, {"run_id": run_id, "status": "queued", "status_url": "", "result_url": "",
                                        "correlation_id": "c"})
+            if m := re.fullmatch(r"/api/v1/risks/(r\d+)/assessments", self.path):
+                score = body["likelihood"] * body["impact"]
+                band = "critical" if score >= 17 else "high" if score >= 10 else "medium" if score >= 5 else "low"
+                created = {"id": f"a-new-{len(state.assessments[m.group(1)])}", **body, "inherent_band": band,
+                           "residual_band": "medium" if body.get("residual_likelihood") else None}
+                state.assessments[m.group(1)].insert(0, created)
+                return self.send(201, created)
             if self.path == "/api/v1/simulation-comparisons":
                 return self.send(200, {"financial": {"ale_reduction_kzt": "33750000.00", "rosi_percent": "125.00",
                                                      "payback_years": "0.39", "pays_back": True}})
@@ -172,6 +185,11 @@ def make_server(state: State):
                     {"id": "ps-mc-draft", "model_id": MODEL_ID, "name": "Черновик", "version_no": 2,
                      "mode": "monte_carlo", "status": "draft", "monte_carlo_iterations": 5000},
                 ] if not (state.no_mc_set and p["id"] == "ps-mc")])
+            elif path == "/api/v1/auth/me":
+                self.send(200, {"id": "u-demo", "username": "demo-admin", "roles": ["admin"]})
+            elif m := re.fullmatch(r"/api/v1/risks/(r\d+)/assessments", path):
+                items = state.assessments[m.group(1)]
+                self.send(200, {"items": items, "total": len(items)})
             elif path == "/api/v1/risks":
                 self.page([self.risk_read(rid) for rid in state.risks])
             elif m := re.fullmatch(r"/api/v1/risks/(r\d+)", path):
@@ -194,9 +212,9 @@ def make_server(state: State):
             risk = state.risks[m.group(1)]
             if self.headers.get("If-Match") != f'"v{risk["version_no"]}"':
                 return self.send(412, {})
-            if body["source_run_id"] not in state.runs:
+            if "source_run_id" in body and body["source_run_id"] not in state.runs:
                 return self.send(422, {"code": "risk.run_invalid"})
-            risk["source_run_id"] = body["source_run_id"]
+            risk.update(body)
             risk["version_no"] += 1
             self.send(200, self.risk_read(m.group(1)))
 
@@ -471,3 +489,89 @@ def test_credentials_file_supports_export_and_comments(stand, monkeypatch, tmp_p
     secret.write_text("# комментарий\n\nexport AEGIS_USERNAME=demo-admin\nexport AEGIS_PASSWORD='pw'\n", encoding="utf-8")
     secret.chmod(0o600)
     assert run(url, "--credentials-file", str(secret), "--only-parameters") == 0
+
+
+# ----------------------------------------------------------------------------------- risk_story
+
+
+def story_writes(state):
+    return [w for w in state.writes if w[0] == "PATCH" and "owner_user_id" in w[2]
+            or w[0] == "POST" and w[1].endswith("/assessments")]
+
+
+def by_code(state, code):
+    return next(r for r in state.risks.values() if r["code"] == code)
+
+
+def test_story_matches_backend_bands():
+    story = DATA_JSON["risk_story"]
+    assert {k for k in story if not k.startswith("_")} == set(DATA_JSON["risk_codes"])
+    assert all(e["owner"] == "self" for k, e in story.items() if not k.startswith("_"))
+    a = story["DEMO-R04"]["assessment"]
+    # backend/src/aegis_nexus/risk_engine.py: risk_band — >=17 critical, 10..16 high, 5..9 medium
+    assert a["likelihood"] * a["impact"] >= 17 and a["residual_likelihood"] * a["residual_impact"] <= 9
+
+
+def test_story_sets_owners_and_posts_assessment_once(stand, capsys):
+    state, url = stand
+    assert run(url) == 0
+    assert all(r["owner_user_id"] == "u-demo" for r in state.risks.values())
+    r04 = by_code(state, "DEMO-R04")
+    posts = [w for w in state.writes if w[0] == "POST" and w[1].endswith("/assessments")]
+    assert len(posts) == 1 and posts[0][1] == f"/api/v1/risks/{r04['id']}/assessments"
+    body = posts[0][2]
+    assert (body["likelihood"], body["impact"], body["residual_likelihood"], body["residual_impact"]) == (4, 5, 2, 4)
+    # частоты берутся из последней оценки риска (R04 — четвёртый, i=3)
+    assert body["annual_frequency"] == "4.5" and body["residual_annual_frequency"] == "4.25"
+    assert state.assessments[r04["id"]][0]["inherent_band"] == "critical"
+    assert "Шаг 4" in capsys.readouterr().out
+
+
+def test_story_second_run_no_writes(stand, capsys):
+    state, url = stand
+    assert run(url) == 0
+    state.writes.clear()
+    assert run(url) == 0
+    # повторные POST запусков идемпотентны (тот же ключ); владельцы, оценки и PATCH — без записей
+    assert story_writes(state) == [] and [w for w in state.writes if w[0] in ("PATCH", "PUT")] == []
+    assert "оценка без изменений" in capsys.readouterr().out
+    assert len(state.assessments[by_code(state, "DEMO-R04")["id"]]) == 2
+
+
+def test_story_dry_run_no_writes(stand, capsys):
+    state, url = stand
+    assert run(url, "--dry-run") == 0
+    assert state.writes == []
+    out = capsys.readouterr().out
+    assert "будет назначен владелец" in out and "будет добавлена оценка 4×5=20 → 2×4=8" in out
+    assert all(r["owner_user_id"] is None for r in state.risks.values())
+
+
+def test_story_unknown_code_rejected_before_writes(stand, tmp_path, capsys):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["risk_story"]["DEMO-R99"] = {"owner": "self"}
+    other = tmp_path / "bad_story.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == [] and "DEMO-R99" in capsys.readouterr().err
+
+
+def test_story_does_not_touch_main_risk_frequency(stand):
+    state, url = stand
+    main = by_code(state, DATA_JSON["demo_runs"]["main_risk_code"])
+    before = list(state.assessments[main["id"]])
+    assert run(url) == 0
+    assert state.assessments[main["id"]] == before  # у DEMO-R01 нет оценки в истории — новая не добавлена
+    assert main["owner_user_id"] == "u-demo"
+
+
+def test_story_partial_residual_and_overgrowth_rejected(stand, tmp_path, capsys):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["risk_story"]["DEMO-R04"]["assessment"]["residual_likelihood"] = 5
+    data["risk_story"]["DEMO-R04"]["assessment"]["residual_impact"] = 5
+    other = tmp_path / "bad_residual.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == [] and "выше исходного" in capsys.readouterr().err

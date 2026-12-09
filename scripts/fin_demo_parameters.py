@@ -8,6 +8,9 @@
   3. демо-риски (DEMO-R01…), чьи запуски сделаны до FIN-1.0, перепривязываются (PATCH source_run_id,
      контракт 0.23.0) к повторному запуску с теми же входами — так у них появляется ALE. Оценки рисков
      не меняются.
+  4. (необязательно, раздел risk_story файла данных) история рисков: владелец демо-пользователь (PATCH owner_user_id
+     с If-Match) и оценка риска (POST /risks/{id}/assessments, годовые частоты берутся из последней оценки —
+     ALE не меняется). Оценки — append-only: если последняя оценка уже с нужными значениями, запись пропускается.
 
 Идемпотентность запусков: Idempotency-Key = хеш входов запуска и отпечатка финансовых параметров. Тот же
 ключ возвращает тот же запуск (сервер хранит ключ в запуске), изменение параметров даёт новый запуск.
@@ -449,17 +452,25 @@ def step_risks(client: Client, risks: list[dict], ctx: dict, runs: dict | None =
     return relinked, unchanged
 
 
+def patch_risk(client: Client, risk_id: str, body: dict) -> None:
+    """PATCH риска с If-Match по свежему ETag."""
+    _, headers = client.get(f"/api/v1/risks/{risk_id}", with_headers=True)
+    etag = headers.get("ETag")
+    if not etag:
+        raise DemoError("сервер не вернул ETag риска")
+    client.send("PATCH", f"/api/v1/risks/{risk_id}", body, headers={"If-Match": etag})
+
+
+def patch_owner(client: Client, risk_id: str, user_id: str) -> None:
+    patch_risk(client, risk_id, {"owner_user_id": user_id})
+
+
 def relink(client: Client, risk: dict, run_id: str) -> bool:
     """PATCH source_run_id с If-Match; False — риск уже ссылается на этот запуск."""
     if run_id == risk["source_run_id"]:
         print(f"  {risk['code']}: {UNCHANGED}")
         return False
-    _, headers = client.get(f"/api/v1/risks/{risk['id']}", with_headers=True)
-    etag = headers.get("ETag")
-    if not etag:
-        raise DemoError("сервер не вернул ETag риска")
-    client.send("PATCH", f"/api/v1/risks/{risk['id']}", {"source_run_id": run_id},
-                headers={"If-Match": etag})
+    patch_risk(client, risk["id"], {"source_run_id": run_id})
     updated = client.get(f"/api/v1/risks/{risk['id']}")
     ale = (updated.get("financial") or {}).get("ale_kzt")
     shown = "нет данных" if ale is None else f"{money(ale):,.0f} ₸".replace(",", " ")
@@ -499,6 +510,106 @@ def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: in
              (", не окупается" if fin.get("pays_back") is False else "")))
 
 
+# ---------------------------------------------------------------------------------------- step 4
+
+ASSESSMENT_FIELDS = ("likelihood", "impact", "residual_likelihood", "residual_impact")
+STORY_OWNER = "self"
+
+
+def validate_story(data: dict) -> dict[str, dict]:
+    """risk_story из файла данных: коды только из risk_codes, владелец «self», оценки 1..5, остаточный риск не выше исходного."""
+    story = data.get("risk_story") or {}
+    if not isinstance(story, dict):
+        raise DemoError("risk_story должен быть объектом {код риска: {owner, assessment}}")
+    story = {k: v for k, v in story.items() if not k.startswith("_")}  # _note и подобные комментарии
+    codes = set(data.get("risk_codes") or [])
+    unknown = sorted(c for c in story if c not in codes)
+    if unknown:
+        raise DemoError("risk_story: коды нет в risk_codes: " + ", ".join(unknown))
+    for code, entry in story.items():
+        if not isinstance(entry, dict) or not set(entry) <= {"owner", "assessment"}:
+            raise DemoError(f"risk_story.{code}: допустимы только поля owner и assessment")
+        if entry.get("owner") not in (None, STORY_OWNER):
+            raise DemoError(f"risk_story.{code}.owner: допустимо только «{STORY_OWNER}» (демо-пользователь)")
+        assessment = entry.get("assessment")
+        if assessment is None:
+            continue
+        if not isinstance(assessment, dict) or not set(assessment) <= {*ASSESSMENT_FIELDS, "rationale"}:
+            raise DemoError(f"risk_story.{code}.assessment: допустимы поля {', '.join(ASSESSMENT_FIELDS)}, rationale")
+        for field in ("likelihood", "impact"):
+            if field not in assessment:
+                raise DemoError(f"risk_story.{code}.assessment.{field} обязателен")
+        for field in ASSESSMENT_FIELDS:
+            value = assessment.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 5):
+                raise DemoError(f"risk_story.{code}.assessment.{field} должно быть целым 1..5, получено {value!r}")
+        if (assessment.get("residual_likelihood") is None) != (assessment.get("residual_impact") is None):
+            raise DemoError(f"risk_story.{code}.assessment: остаточные вероятность и ущерб задаются вместе")
+        if assessment.get("residual_likelihood") is not None and \
+                assessment["residual_likelihood"] * assessment["residual_impact"] > assessment["likelihood"] * assessment["impact"]:
+            raise DemoError(f"risk_story.{code}.assessment: остаточный риск не может быть выше исходного")
+    return story
+
+
+def assessment_matches(latest: dict | None, desired: dict) -> bool:
+    if latest is None:
+        return False
+    if any(latest.get(f) != desired.get(f) for f in ASSESSMENT_FIELDS):
+        return False
+    return desired.get("rationale") is None or latest.get("rationale") == desired["rationale"]
+
+
+def step_story(client: Client, risks: list[dict], story: dict[str, dict], dry_run: bool) -> tuple[int, int]:
+    """Владелец и оценка демо-рисков по risk_story. Возвращает (записей, без изменений)."""
+    if not story:
+        return 0, 0
+    print("Шаг 4. История рисков: владельцы и оценки")
+    me = client.get("/api/v1/auth/me")
+    written = unchanged = 0
+    for risk in risks:
+        entry = story.get(risk["code"])
+        if not entry:
+            continue
+        label = risk["code"]
+        if entry.get("owner") == STORY_OWNER:
+            current = client.get(f"/api/v1/risks/{risk['id']}")
+            if current.get("owner_user_id") == me["id"]:
+                print(f"  {label}: владелец {UNCHANGED}")
+                unchanged += 1
+            elif dry_run:
+                print(f"  {label}: будет назначен владелец — демо-пользователь {me['username']} (dry-run, запись не выполнена)")
+            else:
+                patch_owner(client, risk["id"], me["id"])
+                print(f"  {label}: назначен владелец — {me['username']}")
+                written += 1
+        desired = entry.get("assessment")
+        if desired is None:
+            continue
+        history = client.get(f"/api/v1/risks/{risk['id']}/assessments")["items"]  # новые первыми
+        latest = history[0] if history else None
+        if assessment_matches(latest, desired):
+            print(f"  {label}: оценка {UNCHANGED}")
+            unchanged += 1
+            continue
+        body = {f: desired.get(f) for f in ASSESSMENT_FIELDS}
+        body["rationale"] = desired.get("rationale")
+        # годовые частоты сохраняются как в последней оценке: ALE риска не меняется
+        body["annual_frequency"] = latest.get("annual_frequency") if latest else None
+        body["residual_annual_frequency"] = (latest.get("residual_annual_frequency")
+                                             if latest and desired.get("residual_likelihood") is not None else None)
+        shown = (f"{desired['likelihood']}×{desired['impact']}={desired['likelihood'] * desired['impact']}"
+                 + (f" → {desired['residual_likelihood']}×{desired['residual_impact']}="
+                    f"{desired['residual_likelihood'] * desired['residual_impact']}"
+                    if desired.get("residual_likelihood") is not None else ""))
+        if dry_run:
+            print(f"  {label}: будет добавлена оценка {shown} (dry-run, запись не выполнена)")
+            continue
+        created = client.send("POST", f"/api/v1/risks/{risk['id']}/assessments", body, ok=(200, 201))
+        print(f"  {label}: добавлена оценка {shown}: {created.get('inherent_band')} → {created.get('residual_band')}")
+        written += 1
+    return written, unchanged
+
+
 # ---------------------------------------------------------------------------------------- main
 
 
@@ -519,6 +630,7 @@ def choose_model(client: Client, data: dict, risks: list[dict]) -> dict:
 
 def run(client: Client, data: dict, dry_run: bool, *, only_parameters: bool = False, timeout: float = 1800,
         poll: float = 3, suffix: str = "", skip_monte_carlo: bool = False) -> int:
+    story = {} if only_parameters else validate_story(data)
     risks = [] if only_parameters else load_risks(client, data)
     model = choose_model(client, data, risks)
     if model.get("status") == "archived":
@@ -531,9 +643,11 @@ def run(client: Client, data: dict, dry_run: bool, *, only_parameters: bool = Fa
     runs = step_runs(client, plan, sets, ctx)
     relinked, unchanged = step_risks(client, risks, ctx, runs, plan["main_risk_code"])
     if dry_run:
+        step_story(client, risks, story, True)
         print("План (dry-run): запуски и перепривязка рисков не выполнялись")
         return 0
     print(f"Итог по рискам: перепривязано {relinked}, без изменений {unchanged}")
+    step_story(client, risks, story, False)
     print_comparison(client, runs, risks, relinked, plan["main_risk_code"])
     return 0
 
