@@ -23,10 +23,11 @@ jobs:
   backend:
     name: Backend · pytest
     runs-on: ubuntu-latest
-    # 45 minutes: backend/tests/test_install_cloud_demo.py runs the installer ~130 times on doubles
+    # 60 minutes: backend/tests/test_install_cloud_demo.py runs the installer ~130 times on doubles
     # (about 11 minutes on its own), and every frontend release adds an installer test file
-    # (0.11.0 took the job to ~27 minutes; 0.11.1 went past 30).
-    timeout-minutes: 45
+    # (0.11.0 took the job to ~27 minutes; 0.11.1 went past 30; 0.12.0 ran 29-39 minutes and a slow
+    # runner hit the 45-minute limit at 74 %).
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: backend
