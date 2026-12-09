@@ -1187,6 +1187,7 @@ def test_llm_addon_refuses_incomplete_or_linked_weights(installed: Host) -> None
 def test_llm_addon_preflight_and_dry_run_change_nothing(installed: Host) -> None:
     load_llm_assets(installed)
     before = installed.snapshot()
+    calls_before = installed.mutating_docker_calls()  # the log already holds the install's own calls
     done = enable_llm(installed, "--preflight")
     assert done.returncode == 0, done.output
     assert "ok: LLM: compose config with compose.cloud-llm.yaml" in done.output
@@ -1196,7 +1197,7 @@ def test_llm_addon_preflight_and_dry_run_change_nothing(installed: Host) -> None
                  "AEGIS_LLM_EXPLAIN_ENABLED=true", "AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED=true",
                  "AEGIS_LLM_TIMEOUT_SECONDS=300", "no pull"):
         assert part in done.output, part
-    assert installed.snapshot() == before and installed.mutating_docker_calls() == []
+    assert installed.snapshot() == before and installed.mutating_docker_calls() == calls_before
     assert "llm" not in installed.install_state()
 
 
@@ -1360,6 +1361,7 @@ def test_worker_addon_refuses_a_fresh_host_and_training_without_the_worker(host:
 
 def test_worker_addon_preflight_and_dry_run_change_nothing(installed: Host) -> None:
     before = installed.snapshot()
+    calls_before, activate_before = installed.mutating_docker_calls(), activate_calls(installed)  # install's own calls
     done = enable_worker(installed, "--enable-training", "--preflight")
     assert done.returncode == 0, done.output
     assert "ok: worker: release files" in done.output
@@ -1370,7 +1372,8 @@ def test_worker_addon_preflight_and_dry_run_change_nothing(installed: Host) -> N
                  "always behind compose.cloud.yaml", "--start-worker", "--- add-on --enable-training",
                  "aegis_set_external_training", "NOT done here: the experimental_ml grant"):
         assert part in done.output, part
-    assert installed.snapshot() == before and installed.mutating_docker_calls() == [] and activate_calls(installed) == []
+    assert (installed.snapshot() == before and installed.mutating_docker_calls() == calls_before
+            and activate_calls(installed) == activate_before)
     assert "worker" not in installed.install_state()
 
 
