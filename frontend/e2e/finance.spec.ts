@@ -226,3 +226,140 @@ for (const w of [320, 390, 768, 1366]) {
     await visit('/console/simulation/controls');
   });
 }
+
+test('1280 px: таблицы финансов помещаются без горизонтального переполнения', async ({ page: pg }) => {
+  await pg.setViewportSize({ width: 1280, height: 800 });
+  await mockApi(pg, { loggedIn: true, financial: true });
+  const visit = async (url: string, tableSel: string, tab?: string | RegExp) => {
+    await pg.goto(url);
+    await pg.waitForLoadState('networkidle');
+    if (tab) {
+      await pg.getByRole('tab', { name: tab }).click();
+      await pg.waitForLoadState('networkidle');
+    }
+    await expect(pg.locator(tableSel).first()).toBeVisible();
+    const o = await pg.evaluate<{ page: number; tables: number[] }>(
+      `({ page: document.documentElement.scrollWidth - document.documentElement.clientWidth, tables: Array.from(document.querySelectorAll('${tableSel}')).map((w) => w.scrollWidth - w.clientWidth) })`,
+    );
+    expect(o.page, `страница ${url}`).toBeLessThanOrEqual(0);
+    expect(Math.max(0, ...o.tables), `таблица внутри контейнера ${url}`).toBeLessThanOrEqual(0);
+  };
+  await visit(`/console/infrastructure/models/${M}`, '.table-wrap:has([data-testid="svc-fin-table"])', /Бизнес-сервисы/);
+  await visit(`/console/simulation/runs/${B}`, '[data-testid="fin-panel"] .table-wrap', 'Финансы');
+  await visit('/console/risks', '.table-wrap:has([data-testid="risk-code"])');
+});
+
+// ---- Рабочая панель: финансовые данные FIN-1.0 ----
+
+test('рабочая панель: результат запуска — финансы и экономика мер парного запуска', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${B}`);
+  const panel = pg.getByTestId('fin-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('Учёт и расчёты (ERP)')).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toBeVisible();
+  await expect(pg.getByTestId('econ')).toBeVisible();
+  await expect(pg.getByTestId('econ-rosi')).toBeVisible();
+  const body = await text(pg);
+  expect(body).toContain('9 250 000');
+  expect(body).not.toMatch(UUID);
+  expect(api.violations).toEqual([]);
+});
+
+test('рабочая панель: Монте-Карло — квантили; запуск без финансов — «нет данных»', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${T}`);
+  await expect(pg.getByTestId('fin-panel')).toBeVisible();
+  expect(await text(pg)).toContain('P95');
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true });
+  await pg2.goto(`/workspace/simulations/${B}`);
+  await expect(pg2.getByTestId('fin-absent')).toBeVisible();
+});
+
+test('рабочая панель: инфраструктура — параметры сервисов только для чтения', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto('/workspace/infrastructure');
+  const table = pg.getByTestId('ws-svc-fin-table');
+  await expect(table).toBeVisible();
+  await expect(table.locator('input')).toHaveCount(0);
+  await expect(pg.getByTestId('ws-svc-fin-edit')).toBeVisible();
+  expect(await text(pg)).not.toMatch(UUID);
+});
+
+test('рабочая панель: обзор — денежная сводка по рискам', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto('/workspace');
+  const card = pg.getByTestId('overview-money');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('ALE');
+  await expect(card).toContainText('RSK-001');
+});
+
+test('рабочая панель, 1280 px: финансовые экраны без горизонтального переполнения', async ({ page: pg }) => {
+  await pg.setViewportSize({ width: 1280, height: 800 });
+  await mockApi(pg, { loggedIn: true, financial: true });
+  for (const url of [`/workspace/simulations/${B}`, `/workspace/simulations/${T}`, '/workspace/infrastructure', '/workspace', '/console/risks']) {
+    await pg.goto(url);
+    await pg.waitForLoadState('networkidle');
+    const o = await pg.evaluate<{ page: number; tables: number[] }>(
+      "({ page: document.documentElement.scrollWidth - document.documentElement.clientWidth, tables: Array.from(document.querySelectorAll('.table-wrap')).map((w) => w.scrollWidth - w.clientWidth) })",
+    );
+    expect(o.page, `страница ${url}`).toBeLessThanOrEqual(0);
+    expect(Math.max(0, ...o.tables), `таблицы ${url}`).toBeLessThanOrEqual(0);
+  }
+});
+
+test('рабочая панель: без права сравнения — пустое состояние «нет права», без запросов сравнения', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true, as: 'viewer-only' });
+  await pg.goto(`/workspace/simulations/${B}`);
+  await expect(pg.getByTestId('fin-panel')).toBeVisible();
+  await expect(pg.getByText('Экономика мер доступна ролям с правом сравнения запусков.')).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toHaveCount(0);
+  expect(api.comparisonBodies).toEqual([]);
+});
+
+test('рабочая панель: пара не найдена — понятное пустое состояние, при неполной проверке — «среди последних»', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true, runIdsOnly: [T] });
+  await pg.goto(`/workspace/simulations/${T}`);
+  await expect(pg.getByText('Экономика мер не рассчитана: нет парного запуска', { exact: false })).toBeVisible();
+  await expect(pg.getByTestId('ws-economics')).toHaveCount(0);
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true, financial: true, runIdsOnly: [T], runsTotal: 500 });
+  await pg2.goto(`/workspace/simulations/${T}`);
+  await expect(pg2.getByText('Среди последних 1 из 500 запусков', { exact: false }).first()).toBeVisible();
+  await expect(pg2.getByText('нет парного запуска')).toHaveCount(0);
+});
+
+test('рабочая панель: роль без права правки модели не видит ссылку на консоль; 403 на параметры — нейтральное сообщение', async ({ page: pg }) => {
+  await mockApi(pg, { loggedIn: true, financial: true, as: 'viewer-only' });
+  await pg.goto('/workspace/infrastructure');
+  await expect(pg.getByTestId('ws-svc-fin-table')).toBeVisible();
+  await expect(pg.getByTestId('ws-svc-fin-edit')).toHaveCount(0);
+  const pg2 = await pg.context().newPage();
+  await mockApi(pg2, { loggedIn: true, financial: true });
+  await pg2.route(`**/api/v1/models/${M}/business-services/financials`, (route) =>
+    route.fulfill({ status: 403, contentType: 'application/problem+json', body: JSON.stringify({ status: 403, title: 'Forbidden', code: 'auth.forbidden', detail: 'no' }) }));
+  await pg2.goto('/workspace/infrastructure');
+  await expect(pg2.getByText('Нет доступа к финансовым параметрам сервисов.')).toBeVisible();
+  await expect(pg2.getByText('нет бизнес-сервисов', { exact: false })).toHaveCount(0);
+});
+
+test('рабочая панель: запросы сравнения — один при загрузке, +1 при выборе риска, ни одного при вводе до blur', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto(`/workspace/simulations/${B}`);
+  await expect(pg.getByTestId('econ')).toBeVisible();
+  await pg.waitForLoadState('networkidle');
+  expect(api.comparisonBodies.length).toBe(1);
+  await pg.locator('#ws-freq-mode').selectOption('risk');
+  await pg.locator('#ws-freq-risk').selectOption({ index: 1 });
+  await expect.poll(() => api.comparisonBodies.length).toBe(2);
+  expect(api.comparisonBodies[1]).toHaveProperty('risk_id');
+  await pg.locator('#ws-freq-mode').selectOption('manual');
+  await pg.locator('#ws-freq-manual').fill('0.5');
+  await pg.waitForTimeout(500);
+  expect(api.comparisonBodies.length).toBe(2);
+  await pg.locator('#ws-freq-manual').blur();
+  await expect.poll(() => api.comparisonBodies.length).toBe(3);
+  expect(api.comparisonBodies[2]).toMatchObject({ annual_frequency: '0.5' });
+});

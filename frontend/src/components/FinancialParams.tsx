@@ -95,7 +95,7 @@ function ServiceRow({ row, modelId, editable, onConflict }: { row: ServiceFinanc
         </label>
       </td>
       <td>
-        {editable && <button type="button" className="btn btn--sm" disabled={save.isPending} onClick={submit}>{t('fin.save')}</button>}
+        {editable && <button type="button" className="btn btn--sm cell-nowrap" disabled={save.isPending} onClick={submit}>{t('fin.save')}</button>}
         {err === 'invalid' && <div className="field__error" role="alert">{t('fin.errAmount')}</div>}
         {apiErr != null && <ErrorPanel error={apiErr} compact />}
       </td>
@@ -145,7 +145,7 @@ export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: strin
         <EmptyState>{t('fin.svcEmpty')}</EmptyState>
       ) : (
         <div className="table-wrap">
-          <table className="table" data-testid="svc-fin-table">
+          <table className="table table--compact" data-testid="svc-fin-table">
             <caption className="sr-only">{t('fin.svcTitle')}</caption>
             <thead>
               <tr>
@@ -154,7 +154,7 @@ export function ServiceFinancialsCard({ modelId, modelStatus }: { modelId: strin
                 <th scope="col">{t('fin.paramDataLossPerHour')}</th>
                 <th scope="col">{t('fin.paramIncidentFixed')}</th>
                 <th scope="col">{t('fin.paramRtoPenalty')}</th>
-                <th scope="col">{t('fin.synthetic')}</th>
+                <th scope="col" title={t('fin.synthetic')} aria-label={t('fin.synthetic')}>{t('fin.syntheticShort')}</th>
                 <th scope="col" />
               </tr>
             </thead>

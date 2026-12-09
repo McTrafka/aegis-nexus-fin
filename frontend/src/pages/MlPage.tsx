@@ -261,7 +261,7 @@ export function MlSection() {
       </div>
 
       <Card title={t('ml.datasetsTitle')} actions={can('POST /api/v1/ml/datasets') && <button className="btn btn--sm" onClick={() => setDsOpen(true)}>{t('ml.createDataset')}</button>}>
-        <DataTable columns={dsCols} rows={datasets.data?.items} rowKey={(d) => d.id} loading={datasets.isFetching} error={datasets.error} onRetry={() => datasets.refetch()} empty={t('ml.noDatasets')} />
+        <DataTable tableClassName="table--compact" columns={dsCols} rows={datasets.data?.items} rowKey={(d) => d.id} loading={datasets.isFetching} error={datasets.error} onRetry={() => datasets.refetch()} empty={t('ml.noDatasets')} />
       </Card>
 
       <Card
@@ -275,7 +275,7 @@ export function MlSection() {
         }
       >
         <ErrorPanel error={publish.error} compact />
-        <DataTable columns={mCols} rows={models.data?.items} rowKey={(m) => m.id} loading={models.isFetching} error={models.error} onRetry={() => models.refetch()} empty={t('ml.noModels')} />
+        <DataTable tableClassName="table--compact" columns={mCols} rows={models.data?.items} rowKey={(m) => m.id} loading={models.isFetching} error={models.error} onRetry={() => models.refetch()} empty={t('ml.noModels')} />
       </Card>
 
       <Modal open={dsOpen} title={t('ml.newSyntheticDataset')} onClose={() => setDsOpen(false)}>

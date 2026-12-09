@@ -206,7 +206,7 @@ export function ComparePage() {
                 <ReductionChart
                   title={t('sim.cpQuantiles')}
                   items={[
-                    { name: 'Impact', baseline: impact?.baseline ?? null, treated: impact?.treated ?? null },
+                    { name: t('sim.cpImpactSeries'), baseline: impact?.baseline ?? null, treated: impact?.treated ?? null },
                     { name: 'p50', baseline: view.items.p50.baseline, treated: view.items.p50.treated },
                     { name: 'p90', baseline: view.items.p90.baseline, treated: view.items.p90.treated },
                     { name: 'p95', baseline: view.items.p95.baseline, treated: view.items.p95.treated },

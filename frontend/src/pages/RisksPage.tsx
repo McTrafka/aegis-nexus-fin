@@ -17,10 +17,27 @@ import { localizeData } from '../i18n/demoData';
 
 export const columns = (onAssess?: (r: RiskRead) => void): Column<RiskRead>[] => [
   { key: 'code', header: t('infra.rgColCode'), render: (r) => <span className="mono nowrap" data-testid="risk-code">{r.code}</span> },
-  { key: 'title', header: t('infra.rgColRisk'), render: (r) => localizeData(r.title) },
-  { key: 'category', header: t('infra.rgColCategory'), render: (r) => label(RISK_CATEGORY_LABEL, r.category) },
-  { key: 'inherent', header: t('infra.rpBefore'), render: (r) => r.latest_inherent_score === null ? '—' : <><strong>{r.latest_inherent_score}</strong> <StatusBadge status={r.latest_inherent_band} /></> },
-  { key: 'residual', header: t('infra.rpAfter'), render: (r) => r.latest_residual_score === null ? '—' : <><strong>{r.latest_residual_score}</strong> <StatusBadge status={r.latest_residual_band} /></> },
+  // Категория — под названием, оценки «до / после мер» — в одной ячейке: таблица помещается в 1280 px без прокрутки.
+  {
+    key: 'title',
+    header: t('infra.rgColRisk'),
+    render: (r) => (
+      <>
+        {localizeData(r.title)}
+        <div className="small muted" data-testid="risk-category">{t('infra.rgColCategory')}: {label(RISK_CATEGORY_LABEL, r.category)}</div>
+      </>
+    ),
+  },
+  {
+    key: 'score',
+    header: `${t('infra.rpBefore')} / ${t('infra.rpAfter')}`,
+    render: (r) => (
+      <dl className="stacked">
+        <div className="stacked__row"><dt>{t('infra.rpBefore')}</dt><dd>{r.latest_inherent_score === null ? '—' : <><strong>{r.latest_inherent_score}</strong> <StatusBadge status={r.latest_inherent_band} /></>}</dd></div>
+        <div className="stacked__row"><dt>{t('infra.rpAfter')}</dt><dd>{r.latest_residual_score === null ? '—' : <><strong>{r.latest_residual_score}</strong> <StatusBadge status={r.latest_residual_band} /></>}</dd></div>
+      </dl>
+    ),
+  },
   {
     key: 'ale',
     header: t('fin.colAle'),
@@ -34,7 +51,7 @@ export const columns = (onAssess?: (r: RiskRead) => void): Column<RiskRead>[] =>
   { key: 'status', header: t('infra.mpStatus'), render: (r) => <StatusBadge status={r.status} /> },
   { key: 'actions', header: t('infra.rgColActions'), render: (r) => `${r.open_action_count} / ${r.action_count}` },
   ...(onAssess
-    ? [{ key: 'assess', header: '', render: (r: RiskRead) => <button type="button" className="btn btn--sm" onClick={() => onAssess(r)}>{t('fin.assessBtn')}</button> }]
+    ? [{ key: 'assess', header: '', className: 'cell-nowrap', render: (r: RiskRead) => <button type="button" className="btn btn--sm" onClick={() => onAssess(r)}>{t('fin.assessBtn')}</button> }]
     : []),
 ];
 
@@ -65,6 +82,7 @@ export function RisksPage() {
 
       <Card title={t('infra.rgRegisterTitle')}>
         <DataTable
+          tableClassName="table--compact"
           columns={columns(can('POST /api/v1/risks/{risk_id}/assessments') ? setAssessing : undefined)}
           rows={risks.data?.items}
           rowKey={(r) => r.id}

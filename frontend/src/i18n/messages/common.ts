@@ -195,8 +195,8 @@ export const common = defineMessages(
 
     // --- blocks.tsx, DataTable, ServerExport, InfraViewSwitch ---
     blkNotInApi: 'нет в API',
-    blkNotInApiTitle: 'Нет в API {version}: {what}',
-    blkNoDataTitle: 'Нет данных в API {version}',
+    blkNotInApiTitle: 'Нет в API: {what}',
+    blkNoDataTitle: 'Нет данных в API',
     blkWillAppear: 'Блок появится после добавления в контракт:',
     tblEmpty: 'Нет данных',
     tblRefreshing: 'Обновление…',
@@ -526,8 +526,8 @@ export const common = defineMessages(
     uiPagerRange: '{from}–{to} of {total}',
 
     blkNotInApi: 'not in API',
-    blkNotInApiTitle: 'Not in API {version}: {what}',
-    blkNoDataTitle: 'No data in API {version}',
+    blkNotInApiTitle: 'Not in API: {what}',
+    blkNoDataTitle: 'No data in API',
     blkWillAppear: 'This block will appear once the following is added to the contract:',
     tblEmpty: 'No data',
     tblRefreshing: 'Updating…',
@@ -854,8 +854,8 @@ export const common = defineMessages(
     uiPagerRange: '{total} ішінен {from}–{to}',
 
     blkNotInApi: 'API-де жоқ',
-    blkNotInApiTitle: 'API {version} ішінде жоқ: {what}',
-    blkNoDataTitle: 'API {version} ішінде деректер жоқ',
+    blkNotInApiTitle: 'API-де жоқ: {what}',
+    blkNoDataTitle: 'API-де деректер жоқ',
     blkWillAppear: 'Бұл блок келісімшартқа мына нәрсе қосылғаннан кейін пайда болады:',
     tblEmpty: 'Деректер жоқ',
     tblRefreshing: 'Жаңартылуда…',
