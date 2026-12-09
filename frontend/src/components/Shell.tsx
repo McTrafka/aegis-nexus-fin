@@ -1,16 +1,18 @@
 // Общий каркас обоих контуров: статус сервера, пользователь и роль, переключатель контуров,
 // хлебные крошки. Навигация и бренд задаются отдельными layout (WorkspaceLayout, ConsoleLayout).
 
-import { useEffect, useRef } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Suspense, useEffect, useRef } from 'react';
+import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { useReady, useVersion } from '../api/queries';
 import { readyState } from '../lib/health';
 import { roleLabel } from '../lib/labels';
 import { breadcrumbs, consoleAvailable, CONTOUR, pageTitle, visibleSections, type NavSection } from '../navigation';
-import type { Contour } from '../routes';
+import { ROUTES, type Contour } from '../routes';
 import { useTitleDetailValue } from '../lib/titleDetail';
+import { FlushLink, FlushNavLink } from './FlushLink';
 import { Icon } from './Icon';
+import { Spinner } from './ui';
 import { LangSwitch } from './LangSwitch';
 import { t } from '../i18n/core';
 
@@ -106,9 +108,9 @@ export function ContourSwitch({ current }: { current: Contour }) {
           );
         }
         return (
-          <Link key={c} to={CONTOUR[c].home} className={cls} aria-current={c === current ? 'true' : undefined}>
+          <FlushLink key={c} to={CONTOUR[c].home} className={cls} aria-current={c === current ? 'true' : undefined}>
             {body}
-          </Link>
+          </FlushLink>
         );
       })}
     </nav>
@@ -117,14 +119,17 @@ export function ContourSwitch({ current }: { current: Contour }) {
 
 function Breadcrumbs() {
   const { pathname } = useLocation();
-  const crumbs = breadcrumbs(pathname);
+  const { can } = useAuth();
+  // список запусков живёт в консоли: ссылка на него — только если роли консоль и журнал доступны
+  const runsHref = consoleAvailable(can) && can('GET /api/v1/simulation-runs') ? ROUTES.runs : null;
+  const crumbs = breadcrumbs(pathname, { runsHref });
   if (!crumbs.length) return null;
   return (
     <nav className="crumbs" aria-label={t('shell.breadcrumbs')}>
       <ol>
         {crumbs.map((c, i) => (
           <li key={`${i}-${c.label}`}>
-            {c.to ? <Link to={c.to}>{c.label}</Link> : <span aria-current="page">{c.label}</span>}
+            {c.to ? <FlushLink to={c.to}>{c.label}</FlushLink> : c.plain ? <span>{c.label}</span> : <span aria-current="page">{c.label}</span>}
           </li>
         ))}
       </ol>
@@ -172,23 +177,23 @@ export function Shell({ contour, nav, navLabel }: { contour: Contour; nav: NavSe
         {t('shell.skipToContent')}
       </a>
       <aside className="sidebar" aria-label={t('shell.sidebarNav', { contour: c.label.toLowerCase() })}>
-        <Link to={c.home} className="brand" aria-label={`${c.title} — ${c.label}`}>
+        <FlushLink to={c.home} className="brand" aria-label={`${c.title} — ${c.label}`}>
           <img src="/favicon.svg" alt="" width={36} height={36} />
           <span aria-hidden="true">
             <span className="brand__name">{c.title}</span>
             <span className="brand__sub">{c.label}</span>
           </span>
-        </Link>
+        </FlushLink>
         <ContourSwitch current={contour} />
         <nav className="nav" aria-label={navLabel}>
           {sections.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}>
+            <FlushNavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}>
               <Icon name={n.icon} size={22} />
               <span className="nav-link__text">
                 <span className="nav-link__label">{n.label}</span>
                 <span className="nav-link__desc"><span className="sr-only"> — </span>{n.description}</span>
               </span>
-            </NavLink>
+            </FlushNavLink>
           ))}
         </nav>
         <div className="sidebar__foot">
@@ -206,7 +211,11 @@ export function Shell({ contour, nav, navLabel }: { contour: Contour; nav: NavSe
           </div>
         </header>
         <main id="main" className="content" tabIndex={-1}>
-          <Outlet />
+          {/* flushSync у ссылок меню: страница меняется сразу, а не в фоновом переходе React,
+              который при частых обновлениях держал прежний экран (или «не найдено») 2–3 с. */}
+          <Suspense fallback={<Spinner label={t('shell.pageLoading')} />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

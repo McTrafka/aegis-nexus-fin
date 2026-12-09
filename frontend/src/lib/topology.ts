@@ -35,9 +35,14 @@ export const NODE_W = 176;
 export const NODE_H = 56;
 const GAP_X = 24;
 const GAP_Y = 64;
+const GAP_Y_CONT = 28; // между строками одного слоя
 const PAD = 24;
 
-export function layoutTopology(nodesIn: TopoNodeIn[], edgesIn: TopoEdgeIn[]): TopoLayout {
+/**
+ * maxPerRow: слой с большим числом узлов переносится на несколько строк, чтобы схема не вытягивалась в одну
+ * длинную ленту (в карточке её пришлось бы сжимать до нечитаемого размера).
+ */
+export function layoutTopology(nodesIn: TopoNodeIn[], edgesIn: TopoEdgeIn[], opts: { maxPerRow?: number } = {}): TopoLayout {
   const ids = new Set(nodesIn.map((n) => n.id));
   const edges = edgesIn.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
   const incoming = new Map<string, string[]>();
@@ -72,15 +77,26 @@ export function layoutTopology(nodesIn: TopoNodeIn[], edgesIn: TopoEdgeIn[]): To
   // Внутри слоя: критические первыми, затем по имени — стабильный порядок
   for (const r of rows) r.sort((a, b) => Number(b.critical) - Number(a.critical) || compareText(a.label, b.label));
 
-  const maxRow = Math.max(1, ...rows.map((r) => r.length));
+  const cap = opts.maxPerRow && opts.maxPerRow > 0 ? Math.floor(opts.maxPerRow) : Infinity;
+  const lines: Array<{ nodes: TopoNodeIn[]; layer: number; cont: boolean }> = [];
+  rows.forEach((r, li) => {
+    for (let i = 0; i < r.length || i === 0; i += cap) lines.push({ nodes: r.slice(i, i + cap), layer: li, cont: i > 0 });
+  });
+  const rowY: number[] = [];
+  let yy = PAD;
+  lines.forEach((l, i) => {
+    if (i > 0) yy += NODE_H + (l.cont ? GAP_Y_CONT : GAP_Y);
+    rowY.push(yy);
+  });
+  const maxRow = Math.max(1, ...lines.map((l) => l.nodes.length));
   const width = PAD * 2 + maxRow * NODE_W + (maxRow - 1) * GAP_X;
-  const height = PAD * 2 + rows.length * NODE_H + Math.max(0, rows.length - 1) * GAP_Y;
+  const height = PAD * 2 + (lines.length ? rowY[lines.length - 1] - PAD + NODE_H : 0);
 
   const pos = new Map<string, TopoNode>();
-  rows.forEach((r, li) => {
-    const rowW = r.length * NODE_W + (r.length - 1) * GAP_X;
+  lines.forEach((l, li) => {
+    const rowW = l.nodes.length * NODE_W + (l.nodes.length - 1) * GAP_X;
     const x0 = (width - rowW) / 2;
-    r.forEach((n, i) => pos.set(n.id, { ...n, layer: li, x: x0 + i * (NODE_W + GAP_X), y: PAD + li * (NODE_H + GAP_Y) }));
+    l.nodes.forEach((n, i) => pos.set(n.id, { ...n, layer: l.layer, x: x0 + i * (NODE_W + GAP_X), y: rowY[li] }));
   });
 
   return {

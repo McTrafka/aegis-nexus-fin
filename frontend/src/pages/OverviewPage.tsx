@@ -13,7 +13,7 @@ import { ErrorPanel } from '../components/ErrorPanel';
 import { Icon, type IconName } from '../components/Icon';
 import { Card, DateTime, EmptyState, PageHeader, Spinner, StatusBadge } from '../components/ui';
 import { label, roleLabel, RUN_STATUS_LABEL } from '../lib/labels';
-import { activeBandBreakdown, attentionItems, bandBreakdown, SOURCE_LABEL, workflowSteps, type Severity, type SourceId, type StepState, type WorkflowStep } from '../lib/overview';
+import { activeBandBreakdown, attentionItems, bandBreakdown, beforeAfterHighBands, latestRunPerScenario, SOURCE_LABEL, workflowSteps, type Severity, type SourceId, type StepState, type WorkflowStep } from '../lib/overview';
 import { localizeData } from '../i18n/demoData';
 
 const ATTENTION_LIMIT = 6;
@@ -121,7 +121,8 @@ export function OverviewPage() {
   const runItems = runs.data?.items ?? [];
   const activeRuns = runItems.filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'cancel_requested').length;
   const failedRuns = runItems.filter((r) => r.status === 'failed').length;
-  const recentRuns = [...runItems].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
+  const { items: recentRuns, hidden: collapsedRuns } = latestRunPerScenario(runItems, 5);
+  const effect = risks.data ? beforeAfterHighBands(risks.data.items) : null;
 
   // Все источники обзора, которые роль действительно запрашивает
   const allSources = [
@@ -179,7 +180,9 @@ export function OverviewPage() {
             label={t('sim.ovKpiCritical')}
             tone="coral"
             value={dashboard.data?.by_band.critical ?? (dashboard.data ? 0 : undefined)}
-            hint={dashboard.data ? t('sim.ovKpiCriticalHint', { high: dashboard.data.by_band.high ?? 0, total: dashboard.data.total }) : undefined}
+            hint={effect && effect.assessed > 0
+              ? t('sim.ovKpiBeforeAfter', { before: effect.before, after: effect.after, total: effect.assessed })
+              : dashboard.data ? t('sim.ovKpiCriticalHint', { high: dashboard.data.by_band.high ?? 0, total: dashboard.data.total }) : undefined}
             loading={dashboard.isLoading}
             to={ROUTES.risks}
             linkNote={t('sim.ovToConsole')}
@@ -315,6 +318,7 @@ export function OverviewPage() {
           ) : runs.isLoading ? (
             <Spinner />
           ) : recentRuns.length ? (
+            <>
             <ul className="runs-mini">
               {recentRuns.map((r) => (
                 <li key={r.id}>
@@ -330,6 +334,8 @@ export function OverviewPage() {
                 </li>
               ))}
             </ul>
+            {collapsedRuns > 0 && <p className="small muted" data-testid="runs-collapsed">{t('sim.ovRunsCollapsed', { n: collapsedRuns })}</p>}
+            </>
           ) : (
             <EmptyState>
               {t('sim.ovNoRuns')} {can('POST /api/v1/simulation-runs') && <Link to={ROUTES.workspaceNewRun}>{t('sim.ovRunFirst')}</Link>}

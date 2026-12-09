@@ -22,6 +22,7 @@ import { t } from '../i18n/core';
 import {
   bodyFingerprint,
   buildRunCreate,
+  buildRunPair,
   controlSetsFor,
   hasPrefill,
   initialDraft,
@@ -166,10 +167,13 @@ function LaunchWizard() {
   const [draft, setDraft] = useState<LaunchDraft>(() => stored?.draft ?? initialDraft(params));
   const [step, setStep] = useState<StepId>(() => (stored?.step as StepId | undefined) ?? 'model');
   const [touched, setTouched] = useState(false);
+  const [pairPartial, setPairPartial] = useState(false);
   useEffect(() => {
     saveLaunchDraft({ step, draft });
   }, [step, draft]);
   const idem = useRef<{ fp: string; key: string } | null>(null);
+  // режим «оба запуска»: у запуска без мер свой ключ и своё тело; уже созданный не пересоздаётся при повторе
+  const idemBase = useRef<{ fp: string; key: string; runId?: string } | null>(null);
   const prefillApplied = useRef(false);
 
   const loaded = !!(models.data && scenarios.data && parameterSets.data && controlSets.data);
@@ -199,6 +203,19 @@ function LaunchWizard() {
     setTouched(true);
   }, [loaded, params, issues]);
 
+  // единственный вариант выбирать незачем: единственная доступная модель выбирается сама
+  // (сценарий и набор параметров, если он один, подставляются в chooseModel/chooseScenario)
+  const soleModel = launchable.filter((m) => !modelBlocker(m, catalog.scenarios, catalog.models));
+  useEffect(() => {
+    if (!loaded || draft.modelId || soleModel.length !== 1) return;
+    const m = soleModel[0];
+    const sc = scenariosFor(m.id, catalog.scenarios, catalog.models);
+    const only = sc.length === 1 ? sc[0] : undefined;
+    const ps = only ? parameterSetsFor(only, catalog.parameterSets) : [];
+    setDraft((d) => (d.modelId ? d : { ...d, modelId: m.id, scenarioVersionId: only?.version_id ?? '', parameterSetId: ps.length === 1 ? ps[0].id : '' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, draft.modelId, soleModel.length, soleModel[0]?.id]);
+
   const model = catalog.models.find((m) => m.id === draft.modelId);
   const scenario = catalog.scenarios.find((s) => s.version_id === draft.scenarioVersionId);
   const parameterSet = catalog.parameterSets.find((p) => p.id === draft.parameterSetId);
@@ -225,8 +242,8 @@ function LaunchWizard() {
     });
   };
   const chooseParameterSet = (p: ParameterSetRead) => update({ parameterSetId: p.id, iterations: p.mode === 'monte_carlo' ? draft.iterations : '' });
-  const chooseKind = (kind: RunKind) => update({ kind, controlSetId: kind === 'treated' ? (draft.controlSetId || (csOptions.length === 1 ? csOptions[0].id : '')) : '' });
-  const chooseControlSet = (c: ControlSetRead) => update({ kind: 'treated', controlSetId: c.id });
+  const chooseKind = (kind: RunKind) => update({ kind, controlSetId: kind !== 'baseline' ? (draft.controlSetId || (csOptions.length === 1 ? csOptions[0].id : '')) : '' });
+  const chooseControlSet = (c: ControlSetRead) => update({ kind: draft.kind === 'both' ? 'both' : 'treated', controlSetId: c.id });
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
   const stepDef = STEPS[stepIndex];
@@ -247,7 +264,46 @@ function LaunchWizard() {
   };
 
   const body = loaded ? buildRunCreate(draft, catalog) : null;
+  const pairBody = loaded ? buildRunPair(draft, catalog) : null;
+  const submitKeyed = async (ref: typeof idem, b: NonNullable<typeof body>) => {
+    const fp = bodyFingerprint(b);
+    if (!ref.current || ref.current.fp !== fp) ref.current = { fp, key: newIdempotencyKey() };
+    return create.mutateAsync({ body: b, idempotencyKey: ref.current.key });
+  };
+  const launchPair = async () => {
+    if (!pairBody) {
+      setTouched(true);
+      return;
+    }
+    setPairPartial(false);
+    try {
+      const fpB = bodyFingerprint(pairBody.baseline);
+      if (!idemBase.current || idemBase.current.fp !== fpB) idemBase.current = { fp: fpB, key: newIdempotencyKey() };
+      // сначала запуск без мер, затем с мерами; повтор после сбоя второго использует тот же ключ первого
+      if (!idemBase.current.runId) {
+        const base = await create.mutateAsync({ body: pairBody.baseline, idempotencyKey: idemBase.current.key });
+        idemBase.current.runId = base.run_id;
+      }
+      let treatedRun;
+      try {
+        treatedRun = await submitKeyed(idem, pairBody.treated);
+      } catch (e) {
+        if (isApiError(e) && e.code === 'idempotency.conflict') idem.current = null;
+        setPairPartial(true);
+        return;
+      }
+      idem.current = null;
+      idemBase.current = null;
+      clearLaunchDraft();
+      toast(t('sim.nsToastPair'));
+      // страница результата запуска с мерами сама находит пару и показывает экономику
+      navigate(workspaceUrl.run(treatedRun.run_id));
+    } catch (e) {
+      if (isApiError(e) && e.code === 'idempotency.conflict') idemBase.current = null;
+    }
+  };
   const launch = async () => {
+    if (draft.kind === 'both') return launchPair();
     if (!body) {
       setTouched(true);
       return;
@@ -432,7 +488,7 @@ function LaunchWizard() {
               {t('sim.nsMeasLead1')} <strong>{t('sim.nsWithout')}</strong> {t('sim.nsMeasLead2')}{' '}
               <strong>{t('sim.nsWith')}</strong> {t('sim.nsMeasLead3')}
             </p>
-            <div className="choices choices--two">
+            <div className="choices choices--three">
               <Choice
                 pressed={draft.kind === 'baseline'}
                 onClick={() => chooseKind('baseline')}
@@ -448,8 +504,16 @@ function LaunchWizard() {
                 note={csOptions.length ? t('sim.nsKindTreatedNote') : t('sim.nsKindTreatedNone')}
                 testId="kind-treated"
               />
+              <Choice
+                pressed={draft.kind === 'both'}
+                disabled={!csOptions.length}
+                onClick={() => chooseKind('both')}
+                title={t('sim.nsKindBoth')}
+                note={csOptions.length ? t('sim.nsKindBothNote') : t('sim.nsKindTreatedNone')}
+                testId="kind-both"
+              />
             </div>
-            {draft.kind === 'treated' && (
+            {draft.kind !== 'baseline' && (
               <>
                 <h3 className="wizard__sub">{t('sim.nsCsTitle')}</h3>
                 <div className="choices">
@@ -469,7 +533,7 @@ function LaunchWizard() {
                 [t('sim.nsStepModel'), model ? `${localizeData(model.name)} · v${model.version_no}` : '—'],
                 [t('sim.nsStepScenario'), scenario ? `${localizeData(scenario.name)} · v${scenario.version_no}` : '—'],
                 [t('sim.rdParamSet'), parameterSet ? `${localizeData(parameterSet.name)} · v${parameterSet.version_no} · ${MODE_TEXT[parameterSet.mode]?.title ?? parameterSet.mode}` : '—'],
-                [t('sim.nsStepMeasures'), draft.kind === 'treated' ? (controlSet ? t('sim.nsWithCs', { name: localizeData(controlSet.name), version: controlSet.version_no }) : '—') : t('sim.nsKindBase')],
+                [t('sim.nsStepMeasures'), draft.kind === 'baseline' ? t('sim.nsKindBase') : controlSet ? t(draft.kind === 'both' ? 'sim.nsBothCs' : 'sim.nsWithCs', { name: localizeData(controlSet.name), version: controlSet.version_no }) : '—'],
                 [t('sim.rdSeed'), <span className="mono">{draft.seed.trim()}</span>],
                 ...(parameterSet?.mode === 'monte_carlo'
                   ? [[t('sim.nsIterLabel'), draft.iterations.trim() || t('sim.nsAsInSet', { n: parameterSet.monte_carlo_iterations ?? '—' })] as [ReactNode, ReactNode]]
@@ -488,10 +552,11 @@ function LaunchWizard() {
             <Notice tone="info">{safeNote()} {t('sim.nsSafeExtra')}</Notice>
             {body && (
               <details className="tech-details">
-                <summary>{t('sim.nsWhatSent')}</summary>
-                <pre className="mono small">{JSON.stringify(body, null, 2)}</pre>
+                <summary>{draft.kind === 'both' ? t('sim.nsWhatSentPair') : t('sim.nsWhatSent')}</summary>
+                <pre className="mono small">{JSON.stringify(pairBody ?? body, null, 2)}</pre>
               </details>
             )}
+            {pairPartial && <Notice tone="warn"><span data-testid="pair-partial-launch">{t('sim.nsPairPartial')}</span></Notice>}
             {errInfo && (
               <div className="launch-error" role="alert">
                 <Notice tone="error">
@@ -519,7 +584,7 @@ function LaunchWizard() {
               </button>
             ) : (
               <button type="button" className="btn btn--primary" onClick={launch} disabled={!body || create.isPending}>
-                {create.isPending ? <Spinner inline label={t('sim.nsCreating')} /> : <><Icon name="play" /> {t('sim.spLaunch')}</>}
+                {create.isPending ? <Spinner inline label={t('sim.nsCreating')} /> : <><Icon name="play" /> {draft.kind === 'both' ? t('sim.nsLaunchPair') : t('sim.spLaunch')}</>}
               </button>
             )}
           </div>

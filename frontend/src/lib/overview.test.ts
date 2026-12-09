@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ModelRead, RiskDashboard, RiskRead, RunRead, ScenarioVersionRead } from '../api/types';
-import { attentionItems, bandBreakdown, count, currentBand, findComparablePair, isComparablePair, TO_CONSOLE, workflowSteps } from './overview';
+import { attentionItems, bandBreakdown, beforeAfterHighBands, latestRunPerScenario, count, currentBand, findComparablePair, isComparablePair, TO_CONSOLE, workflowSteps } from './overview';
 import { CONSOLE_ROUTES, matchesRoute } from '../routes';
 
 const T0 = '2026-11-01T00:00:00Z';
@@ -297,5 +297,41 @@ describe('ссылки обзора ведут в техническую кон�
     expect(src).not.toMatch(/to=["'`{]+\/(?!\/)/);
     expect(src).toContain('<ToConsole />');
     expect(TO_CONSOLE).toBe('Открыть в консоли');
+  });
+});
+
+describe('до и после мер', () => {
+  it('высокие и критические риски до мер → после мер', () => {
+    const risks = [
+      risk(1, { latest_inherent_band: 'high', latest_residual_band: 'medium' }),
+      risk(2, { latest_inherent_band: 'high', latest_residual_band: 'medium' }),
+      risk(3, { latest_inherent_band: 'critical', latest_residual_band: 'high' }),
+      risk(4, { latest_inherent_band: 'medium', latest_residual_band: null }),
+      risk(5, { status: 'closed', latest_inherent_band: 'critical', latest_residual_band: 'low' }),
+      risk(6, {}),
+    ];
+    expect(beforeAfterHighBands(risks)).toEqual({ before: 3, after: 1, assessed: 4 });
+  });
+});
+
+describe('последние запуски по сценарию', () => {
+  const at = (h: number) => `2026-11-01T${String(h).padStart(2, '0')}:00:00Z`;
+  it('повторные прогоны сворачиваются; с мерами и без мер — разные записи', () => {
+    const runs = [
+      run(1, { created_at: at(1) }),
+      run(2, { created_at: at(2) }),
+      run(3, { created_at: at(3) }),
+      run(4, { created_at: at(4), control_set_id: ID(70) }),
+      run(5, { created_at: at(5), scenario_version_id: ID(51) }),
+    ];
+    const r = latestRunPerScenario(runs, 5);
+    expect(r.items.map((x) => x.id)).toEqual([ID(105), ID(104), ID(103)]);
+    expect(r.hidden).toBe(2);
+  });
+  it('лимит учитывается в hidden', () => {
+    const runs = [run(1, { created_at: at(1) }), run(2, { created_at: at(2), scenario_version_id: ID(51) })];
+    const r = latestRunPerScenario(runs, 1);
+    expect(r.items).toHaveLength(1);
+    expect(r.hidden).toBe(1);
   });
 });

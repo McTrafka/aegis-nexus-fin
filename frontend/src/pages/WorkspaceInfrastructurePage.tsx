@@ -140,7 +140,7 @@ export function WorkspaceInfrastructurePage() {
               ) : !components.length ? (
                 <Card><EmptyState>{t('infra.deNoAssets')}</EmptyState></Card>
               ) : (
-                <div className="grid-main ws-infra">
+                <div className="ws-infra">
                   <Card title={t('infra.ivMapTitle')}>
                     <p className="small muted">{mapHint()}</p>
                     <Topology components={components} deps={dependencies} selected={asset?.id ?? null} onSelect={(id) => set('asset', id)} />

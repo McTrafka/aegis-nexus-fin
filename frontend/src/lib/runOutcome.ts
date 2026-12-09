@@ -11,6 +11,7 @@ import { localizeErrorText } from '../api/problem';
 import type { RunRead } from '../api/types';
 import { compareText, getLang, t } from '../i18n/core';
 import { formatMinutes } from './format';
+import { formatKzt, type SimulationFinancial } from './finance';
 import { isComparablePair } from './overview';
 import type { NormalizedResult } from './result';
 import { localizeData } from '../i18n/demoData';
@@ -282,6 +283,32 @@ export interface OutcomeSummary {
 }
 
 
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Строки о деньгах по документу financial (FIN-1.0); пусто, если итога нет. */
+function financialLines(f: SimulationFinancial | null | undefined): string[] {
+  const total = f?.total;
+  if (!f || !total) return [];
+  const out: string[] = [];
+  if (f.mode === 'monte_carlo') {
+    if (num(total.mean_kzt) === null) return [];
+    out.push(t('sim.roSumFinMc', { mean: formatKzt(total.mean_kzt), p50: formatKzt(total.p50_kzt), p90: formatKzt(total.p90_kzt) }));
+    if (num(total.p50_kzt) === 0) out.push(t('sim.roSumZeroTypical'));
+  } else {
+    if (num(total.loss_kzt) === null) return [];
+    out.push(t('sim.roSumFinLoss', { v: formatKzt(total.loss_kzt) }));
+  }
+  if (total.complete === false) out.push(t('sim.roSumFinPartial'));
+  return out;
+}
+
+/** Пояснение про «типичный 0» уже дано в строках о деньгах. */
+const hasZeroMoneyNote = (f: SimulationFinancial | null | undefined) => f?.mode === 'monte_carlo' && num(f.total?.p50_kzt) === 0;
+
 /**
  * Краткий человеческий вывод. Утверждения строятся только из переданных значений; если данных нет,
  * об этом сказано прямо. Про меры защиты — только факт применения набора, без оценки эффективности.
@@ -291,13 +318,17 @@ export function outcomeSummary(
   run: Pick<RunRead, 'control_set_id'>,
   names: { scenario: string; controlSet?: string | null },
   fmt: (v: number) => string,
+  financial?: SimulationFinancial | null,
 ): OutcomeSummary {
   const lines: string[] = [];
   const services = servicesWithData(r);
+  // деньги идут первыми: условный показатель последствий — вторым
+  lines.push(...financialLines(financial));
   if (r.impactScore !== null) lines.push(t('sim.roSumImpact', { name: names.scenario, v: fmt(r.impactScore) }));
   const p50 = r.quantiles?.p50 ?? null;
   const p90 = r.quantiles?.p90 ?? null;
   if (p50 !== null && p90 !== null) lines.push(t('sim.roSumSpread', { p50: fmt(p50), p90: fmt(p90) }));
+  if (p50 === 0 && !hasZeroMoneyNote(financial)) lines.push(t('sim.roSumZeroTypical'));
   lines.push(...assetStatements(r));
   if (services.length) lines.push(t('sim.roSumServices', { n: services.length }));
   if (!lines.length) lines.push(t('sim.roSumNoMetrics'));

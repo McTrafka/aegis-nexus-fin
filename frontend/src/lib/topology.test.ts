@@ -36,6 +36,24 @@ describe('layoutTopology', () => {
   });
 });
 
+describe('перенос слоя на несколько строк (maxPerRow)', () => {
+  it('широкий слой не вытягивается в одну ленту', () => {
+    const nodes = Array.from({ length: 13 }, (_, i) => n(`n${i}`));
+    const wide = layoutTopology(nodes, []);
+    const wrapped = layoutTopology(nodes, [], { maxPerRow: 6 });
+    expect(wrapped.width).toBeLessThan(wide.width / 2);
+    expect(new Set(wrapped.nodes.map((x) => x.y)).size).toBe(3);
+    expect(wrapped.nodes).toHaveLength(13);
+    expect(wrapped.height).toBeGreaterThan(wide.height);
+  });
+  it('связи между слоями сохраняются при переносе', () => {
+    const nodes = [n('a'), n('b'), n('c'), n('d'), n('e')];
+    const l = layoutTopology(nodes, [{ id: '1', from: 'a', to: 'e' }], { maxPerRow: 2 });
+    expect(l.edges).toHaveLength(1);
+    expect(l.nodes.find((x) => x.id === 'e')!.y).toBeGreaterThan(l.nodes.find((x) => x.id === 'a')!.y);
+  });
+});
+
 describe('связи актива', () => {
   const deps = [
     { provider_id: 'db', dependent_id: 'erp' },

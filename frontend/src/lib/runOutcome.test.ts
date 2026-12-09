@@ -270,3 +270,25 @@ describe('проверка сопоставимой пары — честные 
     expect(pairCheck(base, { allowed: true, isLoading: false, error: new Error('x'), data: page([base, treated]) }).state).toBe('pair-found');
   });
 });
+
+describe('краткий вывод: деньги первыми', () => {
+  const full = normalizeResult({ impact_score: 80, quantiles: { p50: 75, p90: 90 } });
+  const mcFin = (p50: string) => ({ mode: 'monte_carlo', total: { mean_kzt: '1500000', p50_kzt: p50, p90_kzt: '9000000', complete: true } }) as never;
+  it('Monte Carlo: первая строка — ущерб в ₸, показатель последствий идёт позже', () => {
+    const s = outcomeSummary(full, { control_set_id: null }, { scenario: 'S' }, fmt, mcFin('2000000'));
+    expect(s.lines[0]).toMatch(/₸/);
+    expect(s.lines[0]).toMatch(/P50/);
+    expect(s.lines.findIndex((l) => l.includes('показатель последствий'))).toBeGreaterThan(0);
+    expect(s.lines.join(' ')).not.toContain('Типичный исход равен 0');
+  });
+  it('P50 = 0: коротко объясняется, что в большинстве повторов ущерба нет (один раз)', () => {
+    const s = outcomeSummary(full, { control_set_id: null }, { scenario: 'S' }, fmt, mcFin('0'));
+    expect(s.lines.filter((l) => l.includes('Типичный исход равен 0'))).toHaveLength(1);
+  });
+  it('детерминированный расчёт: одна сумма; без financial — прежний вывод', () => {
+    const s = outcomeSummary(full, { control_set_id: null }, { scenario: 'S' }, fmt, { mode: 'deterministic', total: { loss_kzt: '420000', complete: false } } as never);
+    expect(s.lines[0]).toMatch(/420/);
+    expect(s.lines.join(' ')).toMatch(/неполная/);
+    expect(outcomeSummary(full, { control_set_id: null }, { scenario: 'S' }, fmt, null).lines[0]).toContain('80.0');
+  });
+});

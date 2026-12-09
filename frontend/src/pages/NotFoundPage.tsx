@@ -1,4 +1,4 @@
-import { Link } from 'react-router';
+import { FlushLink } from '../components/FlushLink';
 import { EmptyState, PageHeader } from '../components/ui';
 import { t } from '../i18n/core';
 
@@ -7,7 +7,7 @@ export function NotFoundPage() {
     <>
       <PageHeader title={t('common.nfTitle')} />
       <EmptyState>
-        {t('common.nfText')} <Link to="/workspace">{t('common.nfLink')}</Link>
+        {t('common.nfText')} <FlushLink to="/workspace">{t('common.nfLink')}</FlushLink>
       </EmptyState>
     </>
   );

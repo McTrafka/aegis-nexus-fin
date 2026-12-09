@@ -273,7 +273,7 @@ function Outcome({ canResult, result, normalized, trace, steps, scenarioName, cs
     );
   }
   const namedResult = withComponentNames(normalized, components.data?.items);
-  const summary = outcomeSummary(namedResult, run, { scenario: scenarioName, controlSet: csName }, fmt);
+  const summary = outcomeSummary(namedResult, run, { scenario: scenarioName, controlSet: csName }, fmt, extractFinancial(result.data));
   const metrics = availableMetrics(namedResult);
   const states = componentStates(namedResult);
   const affected = states.affected;
@@ -293,7 +293,7 @@ function Outcome({ canResult, result, normalized, trace, steps, scenarioName, cs
         <p className="small muted">{summary.synthetic}</p>
       </Card>
 
-      <ExplanationPanel runId={run.id} />
+      <ExplanationPanel runId={run.id} hideWhenDisabled />
 
       {metrics.length > 0 && (
         <div className="stats-grid" aria-label={t('sim.srMetricsAria')}>
