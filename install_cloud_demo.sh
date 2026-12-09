@@ -14,6 +14,8 @@
 #                                                         # local AI explanation (CPU, offline weights)
 #   ... bash install_cloud_demo.sh --enable-worker        # ML prepare worker (internal network, no egress)
 #   ... bash install_cloud_demo.sh --enable-worker --enable-training   # + experimental training switch
+#   An add-on run that stopped halfway is continued by running the same flag again; a plain re-run
+#   stops with a message until then (README_DEPLOY_CLOUD_DEMO.md sections 11 and 12).
 #
 # Stack: PostgreSQL 17, API 0.16.2-working, frontend 0.12.1-working, migrations 0001-0018, the
 # cloud overlay (compose.cloud.yaml) with the edge proxy as the only published service (80/443).
@@ -213,6 +215,10 @@ INSTALL_STATE() { echo "$STATE_DIR/cloud-install/state"; }
 LLM_ON=0
 WORKER_ON=0
 TRAINING_ON=0
+# Resume of an add-on run that started and did not finish (see load_overlay_state): the unfinished
+# part is not held to the finished-installation checks, everything else still is.
+LLM_RESUME=0
+TRAINING_RESUME=0
 
 # compose.worker.yaml (its ml-worker is in the "worker" profile) is only ever loaded before
 # compose.cloud.yaml and compose.cloud-worker.yaml, so the api never publishes a port or loses Secure cookies.
@@ -230,7 +236,11 @@ refresh_containers() {
     ACTIVE_CONTAINERS=("${CONTAINERS[@]}")
     INACTIVE_CONTAINERS=()
     if (( WORKER_ON )); then ACTIVE_CONTAINERS+=("$WORKER_CONTAINER"); else INACTIVE_CONTAINERS+=("$WORKER_CONTAINER"); fi
-    if (( LLM_ON )); then ACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER"); else INACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER"); fi
+    if (( LLM_ON )); then
+        ACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER")
+    elif (( ! LLM_RESUME )); then   # a resumed --enable-llm may find its own stopped container
+        INACTIVE_CONTAINERS+=("$OLLAMA_CONTAINER")
+    fi
 }
 refresh_containers
 
@@ -241,6 +251,15 @@ load_overlay_state() {
     fi
     if [[ "$(state_value worker)" == enabled ]]; then WORKER_ON=1; fi
     if [[ "$(state_value training)" == enabled ]]; then TRAINING_ON=1; fi
+    # An earlier run of the same flag started the add-on and stopped before recording it: llm_image is
+    # written before aegis-ollama starts, training_started before the flag and the database switch change.
+    if (( ! LLM_ON && ENABLE_LLM )) && [[ -n "$(state_value llm_image)" ]]; then
+        LLM_RESUME=1
+        [[ -n "$OLLAMA_IMAGE" ]] || OLLAMA_IMAGE="$(state_value llm_image)"
+    fi
+    if (( WORKER_ON && ! TRAINING_ON && ENABLE_TRAINING )) && [[ -n "$(state_value training_started)" ]]; then
+        TRAINING_RESUME=1
+    fi
     refresh_containers
     # compose.cloud-llm.yaml refuses to render without the image; the shell value wins over .env.
     if [[ -n "$OLLAMA_IMAGE" ]]; then export AEGIS_OLLAMA_IMAGE="$OLLAMA_IMAGE"; fi
@@ -396,6 +415,9 @@ verify_release_tree() {
     ok "release tree: files, migration checksums (${#MIGRATIONS[@]}), image versions, contract"
 }
 
+# What the compose check expects of the training flag: 1, 0, or "any" while --enable-training is resumed.
+training_expect() { if (( TRAINING_RESUME )); then echo any; else echo "$TRAINING_ON"; fi; }
+
 # Only the edge publishes ports; exactly the four services (plus aegis-ollama when the LLM is on);
 # flags and images as expected. The LLM service may only sit on the internal network.
 check_compose_config() {
@@ -405,7 +427,7 @@ check_compose_config() {
 import json, sys
 doc = json.loads(sys.stdin.read())
 c = doc["services"]
-llm, llm_image, worker, training = sys.argv[5] == "1", sys.argv[6], sys.argv[7] == "1", sys.argv[8] == "1"
+llm, llm_image, worker, training = sys.argv[5] == "1", sys.argv[6], sys.argv[7] == "1", sys.argv[8]
 api, edge = c["api"]["environment"], c["edge"]
 base = ["postgres", "api", "frontend", "edge"]
 assert set(c) == set(base) | ({"ollama"} if llm else set()) | ({"ml-worker"} if worker else set()), sorted(c)
@@ -418,7 +440,11 @@ if worker:
     assert w["image"] == sys.argv[2], w["image"]
     assert api["AEGIS_ML_WORKER_ENABLED"] in ("true", "false") and w["environment"]["AEGIS_ML_WORKER_ENABLED"] == api["AEGIS_ML_WORKER_ENABLED"]
     assert w["environment"]["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"] == api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"]
-    assert api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"] == ("true" if training else "false"), api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"]
+    flag = api["AEGIS_ML_EXTERNAL_TRAINING_ENABLED"]
+    if training == "any":   # a resumed --enable-training: the flag in .env may or may not be on yet
+        assert flag in ("true", "false"), flag
+    else:
+        assert flag == ("true" if training == "1" else "false"), flag
     assert list(w.get("networks") or {}) == ["aegis-internal"], w.get("networks")
     assert not w.get("ports") and not w.get("expose")
     assert w.get("read_only") is True and w.get("cap_drop") == ["ALL"] and w.get("user") == "10001:10001"
@@ -442,7 +468,18 @@ if llm:
     assert api["AEGIS_LLM_BASE_URL"] == "http://ollama:11434"
 else:
     assert "AEGIS_LLM_EXPLAIN_ENABLED" not in api and "AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED" not in api, "explanation switched on"
-' "$POSTGRES_IMAGE" "$API_IMAGE" "$FRONTEND_IMAGE" "$EDGE_IMAGE" "$LLM_ON" "$OLLAMA_IMAGE" "$WORKER_ON" "$TRAINING_ON" <<<"$config"
+' "$POSTGRES_IMAGE" "$API_IMAGE" "$FRONTEND_IMAGE" "$EDGE_IMAGE" "$LLM_ON" "$OLLAMA_IMAGE" "$WORKER_ON" "$(training_expect)" <<<"$config"
+}
+
+# One line per add-on run that started and did not finish, when this run does not continue it. A plain
+# re-run (and a run of another add-on) stops on it instead of treating the leftovers as drift to ignore.
+unfinished_addons() {
+    if (( ! LLM_ON && ! LLM_RESUME )) && [[ -n "$(state_value llm_image)" ]] && container_exists "$OLLAMA_CONTAINER"; then
+        echo "an earlier --enable-llm did not finish ($OLLAMA_CONTAINER exists but llm=enabled is not recorded): run the installer again with --enable-llm (AEGIS_OLLAMA_IMAGE=$(state_value llm_image)) to finish it, or roll it back as README_DEPLOY_CLOUD_DEMO.md section 11 describes"
+    fi
+    if (( ! TRAINING_ON && ! TRAINING_RESUME )) && [[ -n "$(state_value training_started)" ]]; then
+        echo "an earlier --enable-training did not finish (the flag in .env and the database switch may already be on): run the installer again with --enable-training to finish it, or roll it back as README_DEPLOY_CLOUD_DEMO.md section 12 describes"
+    fi
 }
 
 # ------------------------------------------------------------------------------ preflight
@@ -633,6 +670,8 @@ preflight() {
     check "sshd listens on port 22 (firewall keeps the ssh service)" sshd_on_22
     local state; state="$(installation_state)"
     check "installation state: $state" test "${state%%:*}" != conflict
+    local unfinished
+    while IFS= read -r unfinished; do check "add-on: $unfinished" false; done < <(unfinished_addons)
     # Only a fresh install clones. A resume or re-run works from the verified local checkout
     # (detached at RELEASE, in its origin/main, clean, same installer): no remote, no credentials.
     if [[ "$state" == fresh ]]; then
@@ -724,6 +763,7 @@ dry_run_training() {
     plan "AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true in .env; SELECT aegis_set_external_training(true, <note>) as the database owner (migration 0017); api and ml-worker recreated"
     plan "NOT done here: the experimental_ml grant of one account (docs/experimental_training/DESIGN.md) and the dataset/mapping workflow"
     plan "from the first training run on, the v14_6b security checks of a re-run are skipped (they assert ml_training_run = 0)"
+    plan "training_started is recorded before the flag changes; if the run stops halfway, --enable-training again resumes (the training flag and the health of aegis-ml-worker are not required before the resume; everything else must still verify)"
 }
 
 dry_run_llm() {
@@ -736,6 +776,7 @@ dry_run_llm() {
     plan "compose up -d --no-build --force-recreate --no-deps api (the API container is recreated with AEGIS_LLM_EXPLAIN_ENABLED=true, AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED=true and AEGIS_LLM_TIMEOUT_SECONDS=300; draft stays off)"
     plan "warm-up: one tiny generation through the API container (loads the model; can take a minute or more on CPU)"
     plan "verify: ollama healthy, internal network only, no egress, API version and OpenAPI digest unchanged, explanation route mounted, then record llm=enabled"
+    plan "a failure after the API was recreated puts the API back without the LLM overlay; running --enable-llm again then resumes (a stopped aegis-ollama of the same recorded image is allowed, everything else must still verify)"
 }
 
 # ------------------------------------------------------------------------------ install steps
@@ -785,6 +826,23 @@ up_tracked() {
     done
 }
 
+API_LLM_RECREATED=0
+# The API was recreated with the LLM flags and the add-on did not finish: the flags would point at an
+# ollama that is stopped, so the API goes back to the stack without compose.cloud-llm.yaml (best effort).
+rollback_api_llm() {
+    echo "rolling the API back to the stack without the LLM overlay (the AI explanation stays off until --enable-llm has finished)" >&2
+    API_LLM_RECREATED=0
+    LLM_ON=0
+    if ! compose up -d --no-build --force-recreate --no-deps api >/dev/null 2>&1; then
+        echo "WARNING: the API could not be recreated without the LLM overlay; do it by hand (README_DEPLOY_CLOUD_DEMO.md section 11)" >&2
+        return 0
+    fi
+    local waited=0
+    while (( waited < 120 )) && [[ "$(container_health aegis-api)" != healthy ]]; do sleep 2; waited=$((waited + 2)); done
+    [[ "$(container_health aegis-api)" == healthy ]] || echo "WARNING: aegis-api is not healthy after the rollback (docker logs aegis-api)" >&2
+    return 0
+}
+
 on_failure() {
     local code=$?
     trap - ERR EXIT
@@ -793,6 +851,10 @@ on_failure() {
     if (( ${#STARTED_BY_RUN[@]} )); then
         echo "stopping containers started by this run: ${STARTED_BY_RUN[*]} (data, secrets and images are kept)" >&2
         docker stop "${STARTED_BY_RUN[@]}" >/dev/null 2>&1 || true
+    fi
+    if (( API_LLM_RECREATED )); then rollback_api_llm; fi
+    if [[ "$MODE" == addon ]]; then
+        echo "an add-on run that stopped halfway is continued by running the same --enable-* flag again; a plain re-run stops until then (README_DEPLOY_CLOUD_DEMO.md sections 11 and 12)" >&2
     fi
     [[ -n "$LOG_FILE" ]] && echo "diagnostic log: $LOG_FILE (no secrets). Fix the cause and run the installer again." >&2
     finish_logging
@@ -1274,24 +1336,35 @@ step_llm() {
     section "LOCAL LLM (explanation of simulation results)"
     valid_ollama_image "$OLLAMA_IMAGE" || fail "AEGIS_OLLAMA_IMAGE must be pinned by digest (repository@sha256:<64 hex>)"
     local recorded; recorded="$(state_value llm_image)"
-    [[ -z "$recorded" || "$recorded" == "$OLLAMA_IMAGE" ]] \
-        || fail "the LLM is already enabled with $recorded; this run names $OLLAMA_IMAGE (an image change is not done by this installer)"
+    if [[ -n "$recorded" && "$recorded" != "$OLLAMA_IMAGE" ]]; then
+        # llm_image is written before the container is created: a resumed run that never got a container
+        # may name another image; a container (or a finished LLM) of the recorded image may not be swapped.
+        if (( LLM_RESUME )) && ! container_exists "$OLLAMA_CONTAINER"; then
+            say "  the earlier --enable-llm recorded $recorded but created no $OLLAMA_CONTAINER: continuing with $OLLAMA_IMAGE"
+        else
+            fail "the LLM was already started with $recorded; this run names $OLLAMA_IMAGE (an image change is not done by this installer)"
+        fi
+    fi
     ollama_image_present || fail "image $OLLAMA_IMAGE is not loaded on this host (load it offline; this installer never pulls it)"
     ollama_weights_ok || fail "weights missing in $(ollama_dir): load them offline (docs/llm_draft/RUNBOOK_LINUX.md) so that $OLLAMA_MODEL_MANIFEST exists"
     ensure_env_value AEGIS_OLLAMA_IMAGE "$OLLAMA_IMAGE"
     export AEGIS_OLLAMA_IMAGE="$OLLAMA_IMAGE"
     LLM_ON=1
+    LLM_RESUME=0
     refresh_containers
     check_compose_config || fail "compose config with compose.cloud-llm.yaml: ollama must sit only on aegis-internal without ports, weights read-only, api cookies Secure"
     record_state llm_image "$OLLAMA_IMAGE"
     up_tracked ollama
     wait_healthy "$OLLAMA_CONTAINER" 300
     ollama_lists_model || fail "$OLLAMA_CONTAINER does not list $OLLAMA_MODEL for the API (weights incomplete or owner is not 10001:10001?)"
+    # Only a run that turns the LLM on rolls the API back; on a finished LLM a failure keeps the overlay.
+    if [[ "$(state_value llm)" != enabled ]]; then API_LLM_RECREATED=1; fi
     up_tracked --force-recreate --no-deps api
     wait_healthy aegis-api 180
     containers_run_recorded_images || fail "the recreated API container does not use the recorded image"
     say "  warm-up: loading $OLLAMA_MODEL (CPU only; the first load takes about a minute)"
     ollama_warm_up || fail "the model did not answer within 280 s (memory? see: docker logs $OLLAMA_CONTAINER)"
+    API_LLM_RECREATED=0
     ok "LLM enabled: $OLLAMA_CONTAINER healthy, $OLLAMA_MODEL answers, AI explanation switched on in the API"
 }
 
@@ -1335,11 +1408,19 @@ step_worker() {
 step_training() {
     section "EXPERIMENTAL TRAINING SWITCH"
     (( WORKER_ON )) || fail "--enable-training needs the worker (--enable-worker)"
+    # Recorded before anything changes: a run that stops halfway (flag in .env, database switch, recreated
+    # containers) is then resumed by --enable-training and refused, with a message, by a plain re-run.
+    record_state training_started "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     ensure_env_value AEGIS_ML_EXTERNAL_TRAINING_ENABLED true
-    [[ "$(sql_scalar "SELECT aegis_set_external_training(true, 'Enabled by install_cloud_demo.sh --enable-training on $(date -u +%Y-%m-%d); experimental, synthetic data')")" == t ]] \
-        || fail "aegis_set_external_training(true, ...) did not enable the database switch"
+    if [[ "$(sql_scalar "SELECT ml_external_training_enabled()")" == t ]]; then
+        say "  the database switch of experimental training is already on (an earlier run); not set again"
+    else
+        [[ "$(sql_scalar "SELECT aegis_set_external_training(true, 'Enabled by install_cloud_demo.sh --enable-training on $(date -u +%Y-%m-%d); experimental, synthetic data')")" == t ]] \
+            || fail "aegis_set_external_training(true, ...) did not enable the database switch"
+    fi
     [[ "$(sql_scalar "SELECT ml_external_training_enabled()")" == t ]] || fail "the database switch of experimental training is not on"
     TRAINING_ON=1
+    TRAINING_RESUME=0
     check_compose_config || fail "compose config with the training flag: api and ml-worker must carry the same flag, nothing may publish a port"
     up_tracked --force-recreate --no-deps api ml-worker
     wait_healthy aegis-api 180
@@ -1374,6 +1455,8 @@ verify_worker() {
         check "training: server flag on for the API and the worker (AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true)" api_env_is AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true
         check "training: the worker carries the same flag" container_env_is "$WORKER_CONTAINER" AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true
         check "training: database switch on (ml_external_training_enabled())" test "$(sql_scalar "SELECT ml_external_training_enabled()" 2>/dev/null || true)" = t
+    elif (( TRAINING_RESUME )); then
+        say "  info: --enable-training is being resumed: the training flag of the API is not required to be off or on yet"
     else
         check "training off (AEGIS_ML_EXTERNAL_TRAINING_ENABLED=false)" api_env_is AEGIS_ML_EXTERNAL_TRAINING_ENABLED=false
     fi
@@ -1506,7 +1589,13 @@ verify_all() {
     section "VERIFY (read-only)"
     FAILURES=0
     local name path mode
-    for name in "${ACTIVE_CONTAINERS[@]}"; do check "$name healthy, restarts 0" container_ok "$name"; done
+    for name in "${ACTIVE_CONTAINERS[@]}"; do
+        if (( TRAINING_RESUME )) && [[ "$name" == "$WORKER_CONTAINER" ]]; then   # recreated again by the resumed step
+            check "$name exists (--enable-training is being resumed: health is checked again after the recreation)" container_exists "$name"
+        else
+            check "$name healthy, restarts 0" container_ok "$name"
+        fi
+    done
     for name in "${INACTIVE_CONTAINERS[@]}"; do check "$name absent" container_absent "$name"; done
     check "published ports: only aegis-edge (8080/tcp, 8443/tcp), none on any other container" only_edge_publishes
     check "API and frontend images = the IDs recorded when built from the release" images_match_record
@@ -1553,7 +1642,11 @@ verify_all() {
     check "public TCP listeners only on 22, 80, 443" public_tcp_ports_only
     check "$TIMER_UNIT enabled and active" timer_active
     check "firewall: zone of the public interface has exactly ssh http https, no ports, nothing else open; no IPv6" firewall_exact
-    if (( FAILURES )); then echo "VERIFY: $FAILURES check(s) failed" >&2; return 1; fi
+    if (( FAILURES )); then
+        unfinished_addons | sed 's/^/  hint: /' >&2
+        echo "VERIFY: $FAILURES check(s) failed" >&2
+        return 1
+    fi
     say "VERIFY: all checks passed"
 }
 
@@ -1621,6 +1714,16 @@ addon_main() {
         # on although nothing is recorded, so the stack cannot verify as "worker off". Continue from there.
         warn "AEGIS_ML_WORKER_ENABLED=true in .env without a recorded worker: resuming --enable-worker (the stack is verified at the end)"
     else
+        if (( LLM_RESUME )); then
+            warn "an earlier --enable-llm recorded $(state_value llm_image) without llm=enabled: resuming --enable-llm (a stopped $OLLAMA_CONTAINER of that image is expected; the rest of the stack must verify)"
+            if container_exists "$OLLAMA_CONTAINER"; then
+                [[ "$(docker container inspect -f '{{.Config.Image}}' "$OLLAMA_CONTAINER" 2>/dev/null || true)" == "$(state_value llm_image)" ]] \
+                    || fail "$OLLAMA_CONTAINER does not run the image recorded for the LLM ($(state_value llm_image)); not changed (README_DEPLOY_CLOUD_DEMO.md section 11)"
+            fi
+        fi
+        if (( TRAINING_RESUME )); then
+            warn "an earlier --enable-training did not finish: resuming --enable-training (the training flag and the health of $WORKER_CONTAINER are not required before the resume; the rest of the stack must verify)"
+        fi
         verify_all || fail "the installation does not verify before the change; nothing was changed"
     fi
     if (( ENABLE_LLM )); then step_llm; record_state llm enabled; fi

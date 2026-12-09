@@ -561,6 +561,18 @@ bash install_cloud_demo.sh --enable-worker --verify      # проверка, т�
 
 Обычная установка (без флагов) на стенде с worker сохраняет его и проверяет.
 
+**Не запускайте `scripts/v14_6b_worker_activate.sh` напрямую на облачном стенде без `AEGIS_ACTIVATE_STACK=cloud`.** По умолчанию скрипт работает на стеке `lan`: он публикует порт API на адресе локальной сети и выключает Secure-cookie, то есть ломает ровно те свойства, которые облачный стенд обязан сохранять (`--verify` это поймает, но API уже будет пересоздан). Установщик вызывает скрипт сам и всегда с `AEGIS_ACTIVATE_STACK=cloud`; если скрипт нужен вручную (например, `--disable`), задайте эту переменную и `AEGIS_PROJECT_DIR=/opt/aegis-nexus`.
+
+**Восстановление после прерванного запуска.** Любой режим ниже можно безопасно повторить. Что делает повтор:
+
+| Где остановился запуск | Что в состоянии | Что делать |
+|---|---|---|
+| `--enable-worker` до `--enable` | ничего не записано, worker выключен | повторить `--enable-worker` |
+| `--enable-worker` между `--enable` и стартом worker | в `.env` `AEGIS_ML_WORKER_ENABLED=true`, `worker` не записан | повторить `--enable-worker`: установщик сам напишет «resuming --enable-worker» и продолжит; обычный запуск без флага остановится на этом отличии `.env` |
+| `--enable-training` после любого изменения (флаг в `.env`, переключатель в БД, пересоздание API и worker, ожидание healthy) | записан `training_started`, `training` не записан | повторить `--enable-training`: установщик напишет «resuming --enable-training», не потребует до изменений ни выключенного флага обучения, ни healthy у `aegis-ml-worker` (его пересоздадут), всё остальное проверит как обычно и завершит шаг; обычный запуск без флага остановится с сообщением, как продолжить |
+
+Откат экспериментального обучения (если продолжать не нужно): в `/opt/aegis-nexus/.env` поставить `AEGIS_ML_EXTERNAL_TRAINING_ENABLED=false`; выключить переключатель в БД от имени владельца базы (`docker exec -i aegis-postgres sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<< "SELECT aegis_set_external_training(false, 'rollback of an unfinished --enable-training')"`); пересоздать API и worker (`docker compose … up -d --no-build --force-recreate --no-deps api ml-worker` с теми же файлами, что и установщик: `compose.yaml`, `compose.backend.yaml`, `compose.worker.yaml`, `compose.cloud.yaml`, `compose.cloud-worker.yaml`, профиль `worker`); удалить строку `training_started=` из `/var/lib/aegis-nexus/cloud-install/state`; `bash install_cloud_demo.sh --enable-worker --verify` должен пройти. Если уже был запуск обучения (`ml_training_run`), откат так не делается: остановитесь и разберите стенд вручную.
+
 ### Экспериментальное обучение (`--enable-training`)
 
 Только вместе с worker (или после него). Требует отдельного решения владельца: это эксперимент (issue #93, миграция 0017), см. `docs/experimental_training/DESIGN.md`.
@@ -571,7 +583,7 @@ bash install_cloud_demo.sh --enable-training --dry-run
 bash install_cloud_demo.sh --enable-training
 ```
 
-Установщик включает флаг `AEGIS_ML_EXTERNAL_TRAINING_ENABLED` для API и worker и переключатель в БД (`aegis_set_external_training(true, …)`). Право `experimental_ml` на датасет (`aegis_grant_dataset_use`) установщик **не выдаёт**: это шаг оператора по процедуре из DESIGN.md. После включения обучения проверки безопасности v14_6b (`ml_training_run = 0`) пропускаются с предупреждением, а `scripts/v14_6b_worker_activate.sh` вручную запускается только с `AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1`.
+Установщик включает флаг `AEGIS_ML_EXTERNAL_TRAINING_ENABLED` для API и worker и переключатель в БД (`aegis_set_external_training(true, …)`). Право `experimental_ml` на датасет (`aegis_grant_dataset_use`) установщик **не выдаёт**: это шаг оператора по процедуре из DESIGN.md. После включения обучения проверки безопасности v14_6b (`ml_training_run = 0`) пропускаются с предупреждением, а `scripts/v14_6b_worker_activate.sh` вручную запускается только с `AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1`. Если переключатель в БД уже включён (например, вручную или прерванным запуском), установщик (в том числе при продолжении `--enable-training`) не вызывает `aegis_set_external_training` повторно, поэтому для этого запуска новая запись об изменении переключателя не создаётся.
 
 ## 12. Необязательно: локальное ИИ-пояснение (`--enable-llm`, Ollama на CPU)
 
@@ -606,6 +618,20 @@ bash install_cloud_demo.sh --enable-llm --verify      # проверка, тол
 Без образа по digest, без образа на хосте или без весов `--enable-llm` останавливается до любых изменений. `--enable-llm` и `--enable-worker` можно указать вместе.
 
 `--verify` дополнительно проверяет: `aegis-ollama` healthy; только `aegis-internal`; нет выхода наружу (проба из образа API в `aegis-internal`); у API включены `AEGIS_LLM_EXPLAIN_ENABLED` и `AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED`; эндпоинт пояснения без входа отвечает 401/403 (503 здесь был бы признаком выключенного флага); у API по-прежнему `AEGIS_COOKIE_SECURE=true` и нет опубликованного порта.
+
+**Если `--enable-llm` прервался (проверка `aegis-ollama`, первый прогрев модели, права на веса).** Первый прогрев 7B на CPU занимает минуты (таймаут 280 с), а веса, принадлежащие root вместо 10001, дают «не healthy» или «не видит модель». Установщик при ошибке:
+
+- останавливает контейнер `aegis-ollama`, который запустил этот запуск (контейнер остаётся, данные и веса не трогаются);
+- если API уже пересоздан с флагами пояснения, возвращает API в стек без `compose.cloud-llm.yaml` (**откат выбран как более безопасный вариант**: иначе API остался бы с `AEGIS_LLM_EXPLAIN_ENABLED=true`, указывающим на остановленный Ollama, и пояснения отвечали бы ошибкой или таймаутом). Пояснение остаётся выключенным, пока шаг не завершится;
+- оставляет в состоянии `llm_image` без `llm=enabled`.
+
+Что делать дальше:
+
+1. Исправьте причину (`docker logs aegis-ollama`, владелец и права `/var/lib/aegis-nexus/ollama`: `chown -R 10001:10001`, память).
+2. Повторите **ту же команду** `AEGIS_OLLAMA_IMAGE=… bash install_cloud_demo.sh --enable-llm` (образ допускается без переменной: он берётся из состояния). Установщик напишет «resuming --enable-llm», разрешит остановленный `aegis-ollama` того же образа (образ контейнера сверяется с записанным; иной образ останавливает запуск), остальной стенд проверит как обычно (любое другое отличие по-прежнему останавливает запуск) и завершит шаг.
+3. Обычный запуск без флага (и `--enable-worker`) на таком стенде **останавливается** с сообщением «an earlier --enable-llm did not finish»; `--verify` добавляет подсказку.
+
+Если продолжать не нужно, откат: `docker rm aegis-ollama`; удалить строку `llm_image=` из `/var/lib/aegis-nexus/cloud-install/state` и строку `AEGIS_OLLAMA_IMAGE=` из `/opt/aegis-nexus/.env` (права 0600 сохранить); `bash install_cloud_demo.sh --verify` должен пройти. Если установщик предупредил, что API не удалось вернуть без пояснения, пересоздайте его без LLM-оверлея: `cd /opt/aegis-nexus && docker compose --env-file .env -f compose.yaml -f compose.backend.yaml -f compose.cloud.yaml up -d --no-build --force-recreate --no-deps api` (при включённом worker добавьте его файлы и профиль, как в разделе 11).
 
 **Ресурсы и задержка.**
 
