@@ -583,7 +583,7 @@ bash install_cloud_demo.sh --enable-training --dry-run
 bash install_cloud_demo.sh --enable-training
 ```
 
-Установщик включает флаг `AEGIS_ML_EXTERNAL_TRAINING_ENABLED` для API и worker и переключатель в БД (`aegis_set_external_training(true, …)`). Право `experimental_ml` на датасет (`aegis_grant_dataset_use`) установщик **не выдаёт**: это шаг оператора по процедуре из DESIGN.md. После включения обучения проверки безопасности v14_6b (`ml_training_run = 0`) пропускаются с предупреждением, а `scripts/v14_6b_worker_activate.sh` вручную запускается только с `AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1`.
+Установщик включает флаг `AEGIS_ML_EXTERNAL_TRAINING_ENABLED` для API и worker и переключатель в БД (`aegis_set_external_training(true, …)`). Право `experimental_ml` на датасет (`aegis_grant_dataset_use`) установщик **не выдаёт**: это шаг оператора по процедуре из DESIGN.md. После включения обучения проверки безопасности v14_6b (`ml_training_run = 0`) пропускаются с предупреждением, а `scripts/v14_6b_worker_activate.sh` вручную запускается только с `AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1`. Если переключатель в БД уже включён (например, вручную или прерванным запуском), установщик (в том числе при продолжении `--enable-training`) не вызывает `aegis_set_external_training` повторно, поэтому для этого запуска новая запись об изменении переключателя не создаётся.
 
 ## 12. Необязательно: локальное ИИ-пояснение (`--enable-llm`, Ollama на CPU)
 

@@ -1336,8 +1336,15 @@ step_llm() {
     section "LOCAL LLM (explanation of simulation results)"
     valid_ollama_image "$OLLAMA_IMAGE" || fail "AEGIS_OLLAMA_IMAGE must be pinned by digest (repository@sha256:<64 hex>)"
     local recorded; recorded="$(state_value llm_image)"
-    [[ -z "$recorded" || "$recorded" == "$OLLAMA_IMAGE" ]] \
-        || fail "the LLM was already started with $recorded; this run names $OLLAMA_IMAGE (an image change is not done by this installer)"
+    if [[ -n "$recorded" && "$recorded" != "$OLLAMA_IMAGE" ]]; then
+        # llm_image is written before the container is created: a resumed run that never got a container
+        # may name another image; a container (or a finished LLM) of the recorded image may not be swapped.
+        if (( LLM_RESUME )) && ! container_exists "$OLLAMA_CONTAINER"; then
+            say "  the earlier --enable-llm recorded $recorded but created no $OLLAMA_CONTAINER: continuing with $OLLAMA_IMAGE"
+        else
+            fail "the LLM was already started with $recorded; this run names $OLLAMA_IMAGE (an image change is not done by this installer)"
+        fi
+    fi
     ollama_image_present || fail "image $OLLAMA_IMAGE is not loaded on this host (load it offline; this installer never pulls it)"
     ollama_weights_ok || fail "weights missing in $(ollama_dir): load them offline (docs/llm_draft/RUNBOOK_LINUX.md) so that $OLLAMA_MODEL_MANIFEST exists"
     ensure_env_value AEGIS_OLLAMA_IMAGE "$OLLAMA_IMAGE"
@@ -1350,7 +1357,8 @@ step_llm() {
     up_tracked ollama
     wait_healthy "$OLLAMA_CONTAINER" 300
     ollama_lists_model || fail "$OLLAMA_CONTAINER does not list $OLLAMA_MODEL for the API (weights incomplete or owner is not 10001:10001?)"
-    API_LLM_RECREATED=1
+    # Only a run that turns the LLM on rolls the API back; on a finished LLM a failure keeps the overlay.
+    if [[ "$(state_value llm)" != enabled ]]; then API_LLM_RECREATED=1; fi
     up_tracked --force-recreate --no-deps api
     wait_healthy aegis-api 180
     containers_run_recorded_images || fail "the recreated API container does not use the recorded image"

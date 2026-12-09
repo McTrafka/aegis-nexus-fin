@@ -1308,6 +1308,30 @@ def test_llm_resume_refuses_a_stopped_container_of_another_image(installed: Host
     assert installed.fake_state()["containers"]["aegis-ollama"]["running"] is False
 
 
+def test_failed_rerun_on_a_fully_enabled_llm_keeps_the_overlay(installed: Host) -> None:
+    load_llm_assets(installed)
+    assert enable_llm(installed).returncode == 0
+    done = enable_llm(installed, FAKE_FAIL="warm-up")
+    assert done.returncode != 0 and "rolling the API back" not in done.output
+    st = installed.fake_state()
+    assert st["containers"]["aegis-api"]["llm"] is True and st["containers"]["aegis-ollama"]["running"] is True
+    assert installed.install_state()["llm"] == "enabled"
+    assert installed.run("--verify").returncode == 0
+
+
+def test_llm_resume_without_a_container_accepts_another_image(installed: Host) -> None:
+    load_llm_assets(installed)
+    assert enable_llm(installed, FAKE_FAIL="up:ollama").returncode != 0
+    assert "aegis-ollama" not in installed.fake_state()["containers"]
+    assert installed.install_state()["llm_image"] == OLLAMA_IMAGE
+    other = "ollama/ollama@sha256:" + "c" * 64
+    installed.edit_state(images={**installed.fake_state()["images"], other: "sha256:" + "d" * 64})
+    done = enable_llm(installed, AEGIS_OLLAMA_IMAGE=other)
+    assert done.returncode == 0, done.output[-3000:]
+    assert installed.install_state()["llm"] == "enabled" and installed.install_state()["llm_image"] == other
+    assert installed.fake_state()["containers"]["aegis-ollama"]["tag"] == other
+
+
 def test_plain_rerun_after_a_failed_llm_addon_stops_and_says_how_to_continue(installed: Host) -> None:
     load_llm_assets(installed)
     assert enable_llm(installed, FAKE_FAIL="unhealthy:aegis-ollama").returncode != 0
