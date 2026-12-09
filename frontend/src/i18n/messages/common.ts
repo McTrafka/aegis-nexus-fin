@@ -45,6 +45,7 @@ export const common = defineMessages(
     modDataDesc: 'Внешние датасеты: загрузка, проверка, согласование и подготовка для локального ML.',
     modSystemDesc: 'Состояние сервера, версии API и контракта, возможности моделирования и ML, роль пользователя.',
     runTitle: 'Запуск {id}',
+    crumbRuns: 'Запуски',
     layoutConsoleNav: 'Разделы консоли',
     layoutWorkspaceNav: 'Разделы рабочей панели',
 
@@ -383,6 +384,7 @@ export const common = defineMessages(
     modDataDesc: 'External datasets: upload, validation, approval and preparation for local ML.',
     modSystemDesc: 'Server status, API and contract versions, simulation and ML capabilities, user role.',
     runTitle: 'Run {id}',
+    crumbRuns: 'Runs',
     layoutConsoleNav: 'Console sections',
     layoutWorkspaceNav: 'Workspace sections',
 
@@ -711,6 +713,7 @@ export const common = defineMessages(
     modDataDesc: 'Сыртқы деректер жинақтары: жүктеу, тексеру, келісу және жергілікті ML үшін дайындау.',
     modSystemDesc: 'Сервер жай-күйі, API және келісімшарт нұсқалары, модельдеу мен ML мүмкіндіктері, пайдаланушы рөлі.',
     runTitle: 'Іске қосу {id}',
+    crumbRuns: 'Іске қосулар',
     layoutConsoleNav: 'Консоль бөлімдері',
     layoutWorkspaceNav: 'Жұмыс панелі бөлімдері',
 

@@ -339,6 +339,44 @@ export function activeBandBreakdown(
   return { rows, total: active.length };
 }
 
+/**
+ * Критические и высокие активные риски до мер (последняя оценка «до») и после мер (последняя «после»,
+ * иначе «до»). Показывает эффект мер там, где сводка «после» одна скрывает историю.
+ */
+export function beforeAfterHighBands(
+  risks: ReadonlyArray<{ status: string; latest_residual_band?: string | null; latest_inherent_band?: string | null }>,
+): { before: number; after: number; assessed: number } {
+  const hi = (b: string | null | undefined) => b === 'critical' || b === 'high';
+  const active = risks.filter((r) => !CLOSED_RISK_STATUSES.has(r.status) && (r.latest_inherent_band || r.latest_residual_band));
+  let before = 0;
+  let after = 0;
+  for (const r of active) {
+    if (hi(r.latest_inherent_band ?? r.latest_residual_band)) before += 1;
+    if (hi(r.latest_residual_band ?? r.latest_inherent_band)) after += 1;
+  }
+  return { before, after, assessed: active.length };
+}
+
+/**
+ * Последний запуск на каждую связку «сценарий + режим расчёта + с мерами / без мер»: повторные прогоны
+ * одного демо-сценария не забивают список. Порядок — от новых к старым; hidden — сколько запусков свёрнуто.
+ */
+export function latestRunPerScenario<T extends { created_at: string; scenario_version_id: string; mode?: string | null; control_set_id: string | null }>(
+  runs: readonly T[],
+  limit: number,
+): { items: T[]; hidden: number } {
+  const sorted = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const r of sorted) {
+    const key = `${r.scenario_version_id}|${r.mode ?? ''}|${r.control_set_id ? 'treated' : 'baseline'}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(r);
+  }
+  return { items: unique.slice(0, limit), hidden: runs.length - Math.min(unique.length, limit) };
+}
+
 export function bandBreakdown(dashboard: RiskDashboard): Array<{ band: string; label: string; count: number }> {
   const order = ['critical', 'high', 'medium', 'low'];
   const rows = order.map((b) => ({ band: b, label: label(BAND_LABEL, b), count: dashboard.by_band[b] ?? 0 }));

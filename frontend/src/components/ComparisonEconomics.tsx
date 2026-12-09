@@ -13,7 +13,8 @@ import {
 import { t } from '../i18n/core';
 import { Card, KeyValue, Notice, Stat } from './ui';
 
-export function ComparisonEconomics({ financial }: { financial: ComparisonFinancial | null | undefined }) {
+/** title: null — без заголовка карточки (рабочая панель уже вывела «Экономика мер» над настройками). */
+export function ComparisonEconomics({ financial, title = t('fin.econTitle') }: { financial: ComparisonFinancial | null | undefined; title?: string | null }) {
   if (!financial) {
     return (
       <div data-testid="econ-absent">
@@ -24,7 +25,7 @@ export function ComparisonEconomics({ financial }: { financial: ComparisonFinanc
   const f = financial;
   const notes = f.notes ?? [];
   return (
-    <Card title={t('fin.econTitle')}>
+    <Card title={title ?? undefined}>
       <div data-testid="econ">
         <div className="stats-grid">
           <Stat label={t('fin.econLossReduction')} value={formatKztCompact(f.loss_reduction_kzt)} hint={formatKzt(f.loss_reduction_kzt)} tone="accent" />

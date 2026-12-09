@@ -2,7 +2,7 @@
 // показатели в Рабочей панели и в Технической консоли. Консоль добавляет к ним только средства
 // управления моделью (выбор черновиков, добавление актива, таблицы), но не другое содержание.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
 import { useComponentProvenance } from '../api/queries';
 import type { BusinessServiceRead, ComponentRead, DependencyRead, RiskRead, ScenarioVersionDetail } from '../api/types';
@@ -19,6 +19,8 @@ import { localizeData } from '../i18n/demoData';
 
 /** Порог отображения: до 500 активов (ТЗ 12) — дальше нужна фильтрация. */
 const MAX_NODES = 500;
+const INLINE_PER_ROW = 6; // в карточке на всю ширину: строка не длиннее, чем помещается в читаемом масштабе
+const EXPANDED_PER_ROW = 14;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2.5;
 const ZOOM_STEP = 0.2;
@@ -90,8 +92,9 @@ function TopologySvg({
       layoutTopology(
         components.map((c) => ({ id: c.id, label: localizeData(c.name), sub: typeOf(c), critical: c.criticality === 'critical' })),
         deps.map((d) => ({ id: d.id, from: d.provider_id, to: d.dependent_id })),
+        { maxPerRow: expanded ? EXPANDED_PER_ROW : INLINE_PER_ROW },
       ),
-    [components, deps],
+    [components, deps, expanded],
   );
   const hl = useMemo(() => (selected ? impactedBy(selected, deps) : new Set<string>()), [selected, deps]);
   const key = (e: KeyboardEvent, id: string) => {
@@ -103,8 +106,10 @@ function TopologySvg({
   const marker = expanded ? 'arrow-x' : 'arrow';
   // В карточке схема вписывается в ширину; в развёрнутом виде — в масштабе, с прокруткой.
   const size = expanded ? { width: layout.width * zoom, height: layout.height * zoom } : {};
+  // в карточке схема не увеличивается больше чем в 1,15 раза: маленькая модель не превращается в огромные плашки
+  const style = expanded ? undefined : ({ '--topo-max': `${Math.round(layout.width * 1.15)}px` } as CSSProperties);
   return (
-    <svg {...size} viewBox={`0 0 ${layout.width} ${layout.height}`} data-testid={expanded ? 'topology-expanded-svg' : undefined}>
+    <svg {...size} style={style} viewBox={`0 0 ${layout.width} ${layout.height}`} data-testid={expanded ? 'topology-expanded-svg' : undefined}>
       <defs>
         <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0 0 10 5 0 10z" fill="rgba(143,201,232,0.6)" />
@@ -112,12 +117,11 @@ function TopologySvg({
       </defs>
       {layout.edges.map((e) => {
         const on = selected !== null && (e.from === selected || hl.has(e.from)) && hl.has(e.to);
-        const my = (e.y1 + e.y2) / 2;
         return (
           <path
             key={e.id}
             className={`topo-edge ${on ? 'topo-edge--hl' : ''}`}
-            d={`M${e.x1},${e.y1} C${e.x1},${my} ${e.x2},${my} ${e.x2},${e.y2}`}
+            d={e.d}
             markerEnd={`url(#${marker})`}
           />
         );
@@ -176,7 +180,7 @@ export function Topology({
   }, [components, deps, onlyCritical]);
 
   const layoutWidth = useMemo(
-    () => layoutTopology(visible.map((c) => ({ id: c.id, label: localizeData(c.name), sub: '', critical: false })), deps.map((d) => ({ id: d.id, from: d.provider_id, to: d.dependent_id }))),
+    () => layoutTopology(visible.map((c) => ({ id: c.id, label: localizeData(c.name), sub: '', critical: false })), deps.map((d) => ({ id: d.id, from: d.provider_id, to: d.dependent_id })), { maxPerRow: EXPANDED_PER_ROW }),
     [visible, deps],
   );
 

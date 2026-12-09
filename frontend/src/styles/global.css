@@ -332,7 +332,8 @@ select:disabled, input:disabled { opacity: 0.5; }
 
 /* ---------- инфраструктура: топология и паспорт ---------- */
 .topology { position: relative; width: 100%; overflow: auto; border-radius: var(--r); background: var(--bg-deep); border: 1px solid var(--border); }
-.topology svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.topology svg { display: block; max-width: min(100%, var(--topo-max, 100%)); height: auto; margin: 0 auto; }
+.topology { max-height: 640px; }
 .topo-edge { fill: none; stroke: rgba(143, 201, 232, 0.35); stroke-width: 1.5; }
 .topo-edge--hl { stroke: var(--accent); stroke-width: 2.2; }
 .topo-node rect { fill: #0a2f3e; stroke: rgba(143, 201, 232, 0.35); stroke-width: 1.2; }
@@ -619,9 +620,11 @@ a.brand:hover { text-decoration: none; }
 .wizard__sub { font-size: 15px; margin: var(--s3) 0 var(--s1); }
 .wizard__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); margin-top: var(--s3); }
 .wizard__fields > p { grid-column: 1 / -1; margin: 0; }
-.wizard__nav { display: flex; justify-content: flex-end; gap: var(--s1); flex-wrap: wrap; margin-top: var(--s3); }
+/* кнопки шагов остаются у нижнего края экрана: «Далее» не приходится искать под выбором */
+.wizard__nav { display: flex; justify-content: flex-end; gap: var(--s1); flex-wrap: wrap; margin-top: var(--s3); position: sticky; bottom: 0; z-index: 5; padding: var(--s1) 0; background: linear-gradient(to bottom, transparent, var(--bg-deep) 35%); }
 .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s1); }
 .choices--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.choices--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .choice { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-width: 0; padding: var(--s2); border-radius: var(--r); border: 1px solid var(--border); background: rgba(3, 22, 31, 0.45); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .choice:hover:not(:disabled) { border-color: var(--accent-line); }
 .choice[aria-pressed='true'] { border-color: var(--accent); background: rgba(83, 230, 194, 0.08); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -650,7 +653,7 @@ a.brand:hover { text-decoration: none; }
 .choice__meta, .choice__note, .kv dd { overflow-wrap: anywhere; }
 @media (max-width: 1024px) {
   .stepper { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-  .wizard__fields, .choices--two { grid-template-columns: 1fr; }
+  .wizard__fields, .choices--two, .choices--three { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
@@ -754,6 +757,8 @@ a.brand:hover { text-decoration: none; }
 }
 
 /* ---------- Рабочая панель: цифровая модель инфраструктуры ---------- */
+.ws-infra { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.ws-infra > .card { min-width: 0; }
 .ws-infra__toolbar select { min-width: min(100%, 280px); }
 .ws-passport { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
 .ws-passport__h { margin: 4px 0 0; font-size: 15px; color: var(--text-2); }
