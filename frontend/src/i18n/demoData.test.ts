@@ -33,9 +33,9 @@ const KK_SAME = new Set(['SMS-провайдер', 'Биллинг']);
 const cyr = rows.filter((r) => CYRILLIC.test(r.text));
 
 describe('демо-данные: словарь', () => {
-  it('фикстура прочитана целиком (81 строка, 78 с кириллицей)', () => {
-    expect(rows).toHaveLength(81);
-    expect(cyr).toHaveLength(78);
+  it('фикстура прочитана целиком (83 строки, 80 с кириллицей)', () => {
+    expect(rows).toHaveLength(83);
+    expect(cyr).toHaveLength(80);
   });
 
   it.each(cyr.map((r) => [r.kind, r.text] as const))('%s: есть непустые ru/en/kk перевод «%s»', (_kind, text) => {
@@ -50,6 +50,24 @@ describe('демо-данные: словарь', () => {
     expect(kk.trim()).not.toBe('');
     // английский текст не содержит кириллицы (коды и латиница сохраняются)
     expect(CYRILLIC.test(en)).toBe(false);
+  });
+
+  it('описания рисков: и старый (строчные аббревиатуры), и исправленный русский текст дают один перевод', () => {
+    const fixed = (scn: string) => rows.find((r) => r.kind === 'risk' && r.text.includes(`«${scn}»`))!.text;
+    for (const [bad, good] of [
+      ['Демо: отказ электропитания цод', 'Демо: отказ электропитания ЦОД'],
+      ['Демо: шифровальщик в субд ядра', 'Демо: шифровальщик в СУБД ядра'],
+    ]) {
+      const oldText = fixed(bad);
+      const newText = fixed(good);
+      expect(newText).toBe(oldText.replace(bad, good));
+      for (const lang of ['en', 'kk'] as const) {
+        const tr = localizeDataIn(lang, newText);
+        expect(tr).toBe(localizeDataIn(lang, oldText));
+        expect(tr).not.toBe(newText);
+      }
+      expect(localizeDataIn('en', newText)).not.toMatch(/(dc|dbms)/);
+    }
   });
 
   it('в словаре нет лишних ключей: каждый ключ есть в фикстуре', () => {

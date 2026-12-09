@@ -9,7 +9,8 @@
   2. сценарии (создание версии и публикация);
   3. наборы параметров (создание и публикация);
   4. меры защиты и набор мер (создание и публикация);
-  5. риски DEMO-R01…R04: исходный запуск Монте-Карло без мер, риск, начальная оценка, одно действие по ответу.
+  5. риски DEMO-R01…R04: исходный запуск Монте-Карло без мер, риск, начальная оценка, одно действие по ответу
+     (необязательно action.owner = "self" — демо-пользователь, action.due_date — срок ГГГГ-ММ-ДД).
 
 Режим --export --output FILE (только GET) выгружает демо-объекты работающего стенда (aegis-fin) в файл
 данных того же формата, чтобы заменить им реконструкцию; --force разрешает перезапись.
@@ -30,12 +31,14 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import ssl
 import stat
@@ -189,6 +192,35 @@ def pick(items: list[dict], name: str, **match) -> dict | None:
 # ---------------------------------------------------------------------------------------- data
 
 
+ACTION_OWNER = "self"
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def action_problems(risk: dict) -> list[str]:
+    """Необязательные action.owner («self») и action.due_date (ГГГГ-ММ-ДД) — до первой записи."""
+    action, code = risk["action"], risk["code"]
+    problems = []
+    if action.get("owner") not in (None, ACTION_OWNER):
+        problems.append(f"риск {code}: action.owner допустимо только «{ACTION_OWNER}» (пользователь, запускающий скрипт)")
+    due = action.get("due_date")
+    if due is not None:
+        try:
+            if not isinstance(due, str) or not ISO_DATE.fullmatch(due):
+                raise ValueError(due)
+            date.fromisoformat(due)
+        except ValueError:
+            problems.append(f"риск {code}: action.due_date нужна дата ГГГГ-ММ-ДД, получено {due!r}")
+    return problems
+
+
+def action_body(action: dict, me: dict | None) -> dict:
+    """Тело POST /risks/{id}/actions: «owner: self» заменяется на owner_user_id текущего пользователя."""
+    body = {k: v for k, v in action.items() if k != "owner"}
+    if action.get("owner") == ACTION_OWNER:
+        body["owner_user_id"] = me["id"]
+    return body
+
+
 def validate_data(data: dict) -> None:
     """Ссылки файла данных друг на друга — до первой записи."""
     try:
@@ -212,6 +244,7 @@ def validate_data(data: dict) -> None:
             if risk["scenario"] not in scenarios:
                 problems.append(f"риск {risk['code']}: нет сценария «{risk['scenario']}»")
             problems += [f"риск {risk['code']}: нет компонента {a}" for a in risk["assets"] if a not in components]
+            problems += action_problems(risk)
         if data["demo_runs"]["monte_carlo_parameter_set_name"] not in param_sets:
             problems.append("demo_runs.monte_carlo_parameter_set_name: нет такого набора параметров")
     except (KeyError, TypeError) as exc:
@@ -422,6 +455,7 @@ def step_risks(client: Client, data: dict, model_id: str | None, components: dic
     print("Шаг 5. Риски: исходный запуск, оценка, действие")
     by_code = {r["code"]: r for r in client.get_all("/api/v1/risks")}
     cfg = data["demo_runs"]
+    me = None  # текущий пользователь запрашивается только если у действия owner = self
     for item in data["risks"]:
         code = item["code"]
         risk = by_code.get(code)
@@ -449,7 +483,9 @@ def step_risks(client: Client, data: dict, model_id: str | None, components: dic
         if need_assessment:
             client.send("POST", f"/api/v1/risks/{risk['id']}/assessments", item["assessment"], ok=(201,))
         if need_action:
-            client.send("POST", f"/api/v1/risks/{risk['id']}/actions", item["action"], ok=(201,))
+            if item["action"].get("owner") == ACTION_OWNER and me is None:
+                me = client.get("/api/v1/auth/me")
+            client.send("POST", f"/api/v1/risks/{risk['id']}/actions", action_body(item["action"], me), ok=(201,))
 
 
 # ---------------------------------------------------------------------------------------- export (только GET)
@@ -593,6 +629,7 @@ def export_data(client: Client, current: dict) -> dict:
         control_sets.append({"name": found["name"], "effects": effects})
 
     by_code = {r["code"]: r for r in client.get_all("/api/v1/risks")}
+    me = client.get("/api/v1/auth/me")
     risks = []
     for item in current["risks"]:
         r = by_code.get(item["code"])
@@ -617,7 +654,10 @@ def export_data(client: Client, current: dict) -> dict:
                            "residual_likelihood": a["residual_likelihood"], "residual_impact": a["residual_impact"],
                            "rationale": a["rationale"]},
             "action": {"action_type": first["action_type"], "title": first["title"],
-                       "description": first["description"]}})
+                       "description": first["description"],
+                       # владелец — «self», только если это пользователь, выгружающий данные; чужой — не переносится
+                       **({"owner": ACTION_OWNER} if first.get("owner_user_id") == me["id"] else {}),
+                       **({"due_date": first["due_date"]} if first.get("due_date") else {})}})
     note = current.get("_note", "")
     return {"_note": note if "СИНТЕТИЧЕСК" in note else
             "СИНТЕТИЧЕСКИЕ данные демо-стенда AEGIS NEXUS. Не описывают реальную организацию.",

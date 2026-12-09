@@ -26,6 +26,7 @@ pytestmark = pytest.mark.skipif(not SCRIPT.is_file() or not DATA.is_file(),
 
 MODEL_ID = "m-pub"
 OLD_RUN = "run-old-1"
+OLD_DESCRIPTION = "Старое описание риска со строчными аббревиатурами (цод, субд)"
 
 
 def load():
@@ -60,8 +61,14 @@ class State:
         self.keys: dict[str, tuple[str, dict]] = {}
         codes = risk_codes if risk_codes is not None else DATA_JSON["risk_codes"]
         self.risks = {f"r{i}": {"id": f"r{i}", "code": c, "model_id": MODEL_ID, "source_run_id": OLD_RUN,
-                                "latest_inherent_score": 12, "version_no": 1, "owner_user_id": None}
+                                "latest_inherent_score": 12, "version_no": 1, "owner_user_id": None,
+                                "description": OLD_DESCRIPTION}
                        for i, c in enumerate(codes)}
+        # одно открытое действие у каждого риска и одно завершённое у первого: завершённое трогать нельзя
+        self.actions = {rid: [{"id": f"a-{rid}", "risk_id": rid, "status": "planned", "owner_user_id": None,
+                               "due_date": None}] for rid in self.risks}
+        self.actions["r0"].append({"id": "a-done", "risk_id": "r0", "status": "completed", "owner_user_id": None,
+                                   "due_date": None})
         # история оценок (новые первыми); частоты у каждого риска свои — их скрипт обязан сохранить
         self.assessments = {rid: [{"id": f"a-{rid}", "likelihood": 4, "impact": 4, "residual_likelihood": 3,
                                    "residual_impact": 3, "rationale": "исходная", "annual_frequency": f"{i + 1}.5",
@@ -192,6 +199,9 @@ def make_server(state: State):
                 self.send(200, {"items": items, "total": len(items)})
             elif path == "/api/v1/risks":
                 self.page([self.risk_read(rid) for rid in state.risks])
+            elif m := re.fullmatch(r"/api/v1/risks/(r\d+)/actions", path):
+                items = state.actions[m.group(1)]
+                self.send(200, {"items": items, "total": len(items)})
             elif m := re.fullmatch(r"/api/v1/risks/(r\d+)", path):
                 body = self.risk_read(m.group(1))
                 self.send(200, body, headers=[("ETag", f'"v{body["version_no"]}"')])
@@ -208,6 +218,13 @@ def make_server(state: State):
                 return self.send(403, {})
             body = self.read()
             state.writes.append(("PATCH", self.path, body))
+            if m := re.fullmatch(r"/api/v1/risk-actions/([\w-]+)", self.path):
+                # у действия нет GET с ETag: API принимает If-Match: * (или точный ETag, который клиент не знает)
+                action = next(a for items in state.actions.values() for a in items if a["id"] == m.group(1))
+                if self.headers.get("If-Match") != "*":
+                    return self.send(428, {"code": "resource.precondition_required"})
+                action.update(body)
+                return self.send(200, action)
             m = re.fullmatch(r"/api/v1/risks/(r\d+)", self.path)
             risk = state.risks[m.group(1)]
             if self.headers.get("If-Match") != f'"v{risk["version_no"]}"':
@@ -495,7 +512,8 @@ def test_credentials_file_supports_export_and_comments(stand, monkeypatch, tmp_p
 
 
 def story_writes(state):
-    return [w for w in state.writes if w[0] == "PATCH" and "owner_user_id" in w[2]
+    return [w for w in state.writes if w[0] == "PATCH" and ("owner_user_id" in w[2] or "description" in w[2]
+                                                            or w[1].startswith("/api/v1/risk-actions/"))
             or w[0] == "POST" and w[1].endswith("/assessments")]
 
 
@@ -575,3 +593,90 @@ def test_story_partial_residual_and_overgrowth_rejected(stand, tmp_path, capsys)
     other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     assert run(url, "--data", str(other)) == 1
     assert state.writes == [] and "выше исходного" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------- risk_story: description and actions
+
+
+def story_entry(code):
+    return DATA_JSON["risk_story"][code]
+
+
+def test_story_actions_and_descriptions_in_data_match_the_seed():
+    seed = json.loads((ROOT / "examples" / "demo" / "demo_seed.json").read_text(encoding="utf-8"))
+    seeded = {r["code"]: r for r in seed["risks"]}
+    for code in DATA_JSON["risk_codes"]:
+        entry = story_entry(code)
+        assert entry["action"]["owner"] == "self" and re.fullmatch(r"2027-0[1-3]-\d\d", entry["action"]["due_date"])
+        assert entry["action"]["due_date"] == seeded[code]["action"]["due_date"]
+        if "description" in entry:
+            assert entry["description"] == seeded[code]["description"]
+    assert {c for c in DATA_JSON["risk_codes"] if "description" in story_entry(c)} == {"DEMO-R01", "DEMO-R04"}
+    assert "ЦОД" in story_entry("DEMO-R01")["description"] and "СУБД" in story_entry("DEMO-R04")["description"]
+
+
+def test_story_sets_descriptions_and_action_owner_and_due_date(stand, capsys):
+    state, url = stand
+    assert run(url) == 0
+    assert by_code(state, "DEMO-R01")["description"] == story_entry("DEMO-R01")["description"]
+    assert by_code(state, "DEMO-R04")["description"] == story_entry("DEMO-R04")["description"]
+    assert by_code(state, "DEMO-R02")["description"] == OLD_DESCRIPTION  # у R02/R03 описания в файле нет
+    for code in DATA_JSON["risk_codes"]:
+        risk = by_code(state, code)
+        [open_action] = [a for a in state.actions[risk["id"]] if a["status"] == "planned"]
+        assert open_action["owner_user_id"] == "u-demo" and open_action["due_date"] == story_entry(code)["action"]["due_date"]
+    assert state.actions["r0"][1]["owner_user_id"] is None and state.actions["r0"][1]["due_date"] is None  # завершённое
+    out = capsys.readouterr().out
+    assert "описание исправлено" in out and "у действия задано: владелец demo-admin, срок 2027-02-26" in out
+    patches = [w for w in state.writes if w[0] == "PATCH" and w[1].startswith("/api/v1/risk-actions/")]
+    assert len(patches) == 4 and all(set(b) == {"owner_user_id", "due_date"} for _, _, b in patches)
+
+
+def test_story_second_run_writes_nothing_for_descriptions_and_actions(stand, capsys):
+    state, url = stand
+    assert run(url) == 0
+    state.writes.clear()
+    capsys.readouterr()
+    assert run(url) == 0
+    assert story_writes(state) == [] and [w for w in state.writes if w[0] in ("PATCH", "PUT")] == []
+    out = capsys.readouterr().out
+    assert "описание без изменений" in out and "действие, владелец и срок без изменений" in out
+
+
+def test_story_partial_action_is_completed_only_where_needed(stand):
+    state, url = stand
+    state.actions["r1"][0].update(owner_user_id="u-demo")  # владелец уже есть — пишется только срок
+    assert run(url) == 0
+    patch = next(b for m, p, b in state.writes if p == "/api/v1/risk-actions/a-r1")
+    assert patch == {"due_date": story_entry("DEMO-R02")["action"]["due_date"]}
+
+
+def test_story_dry_run_prints_plan_for_descriptions_and_actions(stand, capsys):
+    state, url = stand
+    assert run(url, "--dry-run") == 0
+    assert state.writes == []
+    out = capsys.readouterr().out
+    assert "будет исправлено описание" in out
+    assert "у действия будет задано: владелец demo-admin, срок 2027-01-29 (dry-run, запись не выполнена)" in out
+    assert all(a["owner_user_id"] is None for items in state.actions.values() for a in items)
+
+
+@pytest.mark.parametrize("patch, needle", [
+    ({"action": {"due_date": "2027-13-01"}}, "2027-13-01"),
+    ({"action": {"due_date": "27.02.2027"}}, "27.02.2027"),
+    ({"action": {"due_date": 20270226}}, "due_date"),
+    ({"action": {"owner": "bob"}}, "action.owner"),
+    ({"action": {}}, "risk_story.DEMO-R02.action"),
+    ({"action": {"status": "completed"}}, "risk_story.DEMO-R02.action"),
+    ({"description": ""}, "description"),
+    ({"description": "x" * 5001}, "description"),
+    ({"description": 5}, "description"),
+])
+def test_story_invalid_description_or_action_rejected_before_writes(stand, tmp_path, capsys, patch, needle):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["risk_story"]["DEMO-R02"].update(patch)
+    other = tmp_path / "bad_story_action.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == [] and needle in capsys.readouterr().err

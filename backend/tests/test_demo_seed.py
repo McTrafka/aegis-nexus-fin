@@ -10,6 +10,7 @@ Idempotency-Key запусков, счётчики оценок и действ�
 from __future__ import annotations
 
 import copy
+from datetime import date
 from decimal import Decimal
 import importlib.util
 import json
@@ -96,6 +97,17 @@ def test_scenarios_parameters_controls_and_risks_follow_the_demo_description():
         a = r["assessment"]
         assert (a["likelihood"], a["impact"], a["residual_likelihood"], a["residual_impact"]) == scores[r["code"]]
         assert r["action"]["action_type"] == "mitigate" and r["category"] in seed_categories()
+
+
+def test_demo_actions_have_owner_and_due_date():
+    due = {r["code"]: r["action"]["due_date"] for r in DATA_JSON["risks"]}
+    assert all(r["action"]["owner"] == "self" for r in DATA_JSON["risks"])
+    assert len(set(due.values())) == 4 and all("2027-01-01" <= d <= "2027-03-31" for d in due.values())
+    assert all(date.fromisoformat(d) for d in due.values())
+    # регистр аббревиатур в описаниях рисков (в названии сценария — ЦОД и СУБД)
+    text = " ".join(r["description"] for r in DATA_JSON["risks"])
+    assert "«Демо: отказ электропитания ЦОД»" in text and "«Демо: шифровальщик в СУБД ядра»" in text
+    assert "цод" not in text and "субд" not in text
 
 
 def seed_categories():
@@ -339,6 +351,8 @@ def make_server(state: State):
                 self.page([c for c in state.controls if c["status"] == "published"])  # как в API: только опубликованные
             elif path == "/api/v1/control-sets":
                 self.page(state.control_sets)
+            elif path == "/api/v1/auth/me":
+                self.send(200, {"id": "u-demo", "username": "demo-admin", "roles": ["admin"]})
             elif path == "/api/v1/risks":
                 self.page(list(state.risks.values()))
             elif m := re.fullmatch(r"/api/v1/simulation-runs/([\w-]+)", path):
@@ -412,6 +426,42 @@ def test_fresh_stand_gets_everything_in_order(stand, capsys):
     assert len(state.assessments) == 4 and len(state.actions) == 4
     assert "Итог: создано" in out and "fin_demo_parameters.py" in out
     assert "m1" not in out and "run-" not in out  # без идентификаторов
+
+
+def test_seeded_actions_get_owner_and_due_date(stand):
+    state, url = stand
+    assert run(url) == 0
+    assert len(state.actions) == 4
+    by_risk = {state.risks[rid]["code"]: body for rid, body in state.actions}
+    for item in DATA_JSON["risks"]:
+        body = by_risk[item["code"]]
+        assert body["owner_user_id"] == "u-demo" and body["due_date"] == item["action"]["due_date"]
+        assert "owner" not in body  # «self» в API не передаётся
+
+
+def test_action_without_owner_and_date_is_posted_as_before(stand, tmp_path):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    for r in data["risks"]:
+        r["action"] = {k: v for k, v in r["action"].items() if k not in ("owner", "due_date")}
+    other = tmp_path / "plain_actions.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 0
+    assert all(set(b) == {"action_type", "title", "description"} for _, b in state.actions)
+
+
+@pytest.mark.parametrize("patch, needle", [({"due_date": "2027-02-30"}, "2027-02-30"),
+                                           ({"due_date": "26.02.2027"}, "26.02.2027"),
+                                           ({"due_date": 20270226}, "due_date"),
+                                           ({"owner": "someone"}, "action.owner")])
+def test_invalid_action_owner_or_date_fails_without_writes(stand, tmp_path, capsys, patch, needle):
+    state, url = stand
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["risks"][0]["action"].update(patch)
+    other = tmp_path / "bad_action.json"
+    other.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert run(url, "--data", str(other)) == 1
+    assert state.writes == [] and needle in capsys.readouterr().err
 
 
 def test_second_run_writes_nothing(stand, capsys):
@@ -618,3 +668,16 @@ def test_export_then_seed_round_trip_gives_the_same_objects(stand, tmp_path, mon
         [(r["code"], r["title"], r["category"], r["description"]) for r in state.risks.values()]
     assert [b for _, b in second.assessments] == [b for _, b in state.assessments]
     assert [b for _, b in second.actions] == [b for _, b in state.actions]
+    assert all(b["owner_user_id"] == "u-demo" and b["due_date"] for _, b in second.actions)
+    assert all(r["action"]["owner"] == "self" and r["action"]["due_date"] for r in json.loads(out.read_text(encoding="utf-8"))["risks"])
+
+
+def test_export_omits_foreign_action_owner(stand, tmp_path):
+    state, url = stand
+    assert run(url) == 0
+    for actions in state.risk_actions.values():
+        actions[0]["owner_user_id"] = "u-other"
+    out = tmp_path / "exported.json"
+    assert export_to(url, out) == 0
+    risks = json.loads(out.read_text(encoding="utf-8"))["risks"]
+    assert all("owner" not in r["action"] and r["action"]["due_date"] for r in risks)
