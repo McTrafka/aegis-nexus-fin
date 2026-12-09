@@ -1,8 +1,8 @@
 # AEGIS NEXUS — чистая установка облачного демонстрационного стенда
 
-Процедура для нового публичного сервера **Rocky Linux 9 x86_64**. Все шаги выполняет `install_cloud_demo.sh`.
+Процедура для нового публичного сервера **Rocky Linux 9 или AlmaLinux 9 x86_64** (обе системы проверяются одинаково; остальные дистрибутивы установщик отклоняет). Все шаги выполняет `install_cloud_demo.sh`.
 
-> **Статус.** Стенд предназначен для пилота на **синтетических** данных. Релиз остаётся «НА РАССМОТРЕНИИ / не сертифицирован для промышленной эксплуатации». Обработчик подготовки данных (worker) и LLM-черновик выключены. Реальные датасеты, внешнее обучение и inference не используются.
+> **Статус.** Стенд предназначен для пилота на **синтетических** данных. Релиз остаётся «НА РАССМОТРЕНИИ / не сертифицирован для промышленной эксплуатации». По умолчанию обработчик подготовки данных (worker), LLM-черновик и ИИ-пояснение выключены; worker и ИИ-пояснение включаются отдельно и по желанию (§11, §12). Реальные датасеты, внешнее обучение и inference не используются.
 
 ## 1. Что устанавливается
 
@@ -13,8 +13,8 @@
 | Frontend | `aegis-nexus-frontend:0.12.1-working` (сборка) | `aegis-edge` | нет |
 | Edge (TLS) | `nginx-unprivileged:1.27.5-alpine@sha256:65e3e85d…` | `aegis-edge` | **80, 443** |
 
-- **Миграции:** `0001`–`0014`, строго по списку с проверкой sha256 каждого файла.
-- **Compose:** только `compose.yaml` + `compose.backend.yaml` + `compose.cloud.yaml`. Файлы `compose.worker.yaml` и `compose.llm.yaml` не используются.
+- **Миграции:** `0001`–`0018`, строго по списку с проверкой sha256 каждого файла.
+- **Compose:** только `compose.yaml` + `compose.backend.yaml` + `compose.cloud.yaml`. Файл `compose.llm.yaml` не используется никогда. `compose.worker.yaml`, `compose.cloud-worker.yaml` и `compose.cloud-llm.yaml` подключаются только режимами `--enable-worker` и `--enable-llm` (§11, §12), и всегда после `compose.cloud.yaml`.
 - **Снаружи доступны:** SSH 22, HTTP 80 (ACME и редирект), HTTPS 443.
 - **Только внутри Docker:** API `:8000`, frontend `:8080`, PostgreSQL `:5432`.
 
@@ -23,7 +23,7 @@
 1. **Провайдер и сеть:** провайдер, регион, публичный IPv4 (`AEGIS_EXPECTED_PUBLIC_IP`); IPv6 — есть ли и нужен ли.
 2. **Домен:** `AEGIS_PUBLIC_HOSTNAME` (строчными буквами) и запись `A` на этот IPv4. Запись `AAAA` — только если IPv6 будет обслуживаться.
 3. **Сертификат:** e-mail для Let's Encrypt (`AEGIS_ACME_EMAIL`). Передаётся только на сервере, в Git не попадает.
-4. **Сервер:** образ Rocky Linux 9 x86_64; не меньше 2 vCPU, 4 ГБ RAM и 40 ГБ SSD.
+4. **Сервер:** образ Rocky Linux 9 или AlmaLinux 9 x86_64; не меньше 2 vCPU, 4 ГБ RAM и 40 ГБ SSD. Для ИИ-пояснения на CPU (§12) нужно существенно больше: рекомендуется 8 vCPU и 32 ГБ RAM (без GPU).
 5. **SSH:** пользователь, публичный ключ оператора, по возможности — разрешённые IP для SSH.
 6. **Фильтр провайдера (security group):** кто им управляет; разрешить только 22/80/443.
 7. **Доступ к репозиторию:** read-only token или deploy key для клонирования (см. §4).
@@ -63,6 +63,12 @@ scp install_cloud_demo.sh root@<server>:/root/
 ```
 На сервере сверьте sha256.
 
+По умолчанию установщик клонирует `https://github.com/McTrafka/aegis-nexus.git`. Для этого стенда код живёт в репозитории **fin**, поэтому задайте его явно перед любым запуском:
+```bash
+export AEGIS_REPO_URL=https://github.com/McTrafka/aegis-nexus-fin.git
+```
+Значение должно быть одним и тем же при `--preflight`, `--dry-run` и установке. Коммит `AEGIS_RELEASE_COMMIT` обязан быть в `origin/main` этого репозитория.
+
 Репозиторий закрытый. Для клонирования используйте read-only token, переданный через `GIT_ASKPASS`. Токен не должен попасть в аргументы и в историю shell:
 ```bash
 install -d -m 0700 /root/.aegis-git
@@ -95,7 +101,7 @@ export AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
 | (опц.) | `bash install_cloud_demo.sh --harden-ssh` — sshd: только ключи, `reload` (сессии не рвутся). Drop-in ставится через временный файл и атомарный rename; прежний файл сохраняется. При ошибке `sshd -t`, reload или `sshd -T` прежнее состояние восстанавливается (каждая файловая операция проверяется), затем снова выполняются `sshd -t` и reload. Если прежний файл вернуть или новый удалить не удалось — **CRITICAL**, копия прежнего файла сохраняется. Уже установленный drop-in всё равно проверяется через `sshd -T` | да |
 
 **Preflight** (только чтение) проверяет:
-- запуск от root, x86_64, Rocky 9;
+- запуск от root, x86_64, Rocky Linux 9 или AlmaLinux 9;
 - SELinux Enforcing, Docker с SELinux, Compose ≥ 2.24.0;
 - NTP; DNS: имя указывает только на ожидаемый IP;
 - доступность Docker Hub, npm, PyPI и ACME;
@@ -114,7 +120,7 @@ export AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
 3. **Секреты** в `/opt/aegis-nexus/secrets` создаются **один раз** через `openssl rand` с записью сразу в файл:
    - `postgres_admin_password` — 0600, root;
    - `app_db_password` и `ml_fingerprint_key` — 0400, uid 10001, пользователь API.
-4. **`.env`** (0600): worker и LLM выключены, `AEGIS_EDGE_MODE=bootstrap`, `AEGIS_EDGE_HSTS_MAX_AGE=0`.
+4. **`.env`** (0600): worker, LLM и ИИ-пояснение выключены, `AEGIS_EDGE_MODE=bootstrap`, `AEGIS_EDGE_HSTS_MAX_AGE=0`.
 5. **Проверка конфигурации:** `docker compose config` — порты есть только у edge (80→8080, 443→8443); ровно 4 сервиса; ожидаемые образы и флаги.
 6. **PostgreSQL** → healthy. Роль `aegis_app` создаётся, только если её нет; пароль передаётся через stdin. Существующая роль **никогда не изменяется**, но всегда проверяется:
    - атрибуты: только LOGIN — без SUPERUSER, CREATEDB, CREATEROLE, REPLICATION и BYPASSRLS;
@@ -148,11 +154,11 @@ export AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
 
 ## 6. Проверки после установки (`--verify`, только чтение)
 
-- **Контейнеры:** 4 healthy, restarts 0; `aegis-ml-worker` и `aegis-ollama` отсутствуют.
+- **Контейнеры:** 4 healthy, restarts 0; `aegis-ml-worker` и `aegis-ollama` отсутствуют (если не включены режимами §11 и §12: тогда они обязаны быть healthy и проверяются дополнительно).
 - **Порты:** публикует только `aegis-edge` (8080, 8443); TCP-слушатели снаружи — только 22, 80, 443.
-- **БД:** миграции ровно `0001,0002,0002-ml-foundation,0003-risk-response,0004,…,0014`.
+- **БД:** миграции ровно `0001,0002,0002-ml-foundation,0003-risk-response,0004,…,0018`.
 - **API изнутри контейнера:** `/api/v1/health/ready` = 200; версия `0.16.2-working`; digest OpenAPI совпадает с `frontend/contract/openapi-0.23.0-working.json`.
-- **Флаги API:** `AEGIS_COOKIE_SECURE=true`, worker и LLM — `false`.
+- **Флаги API:** `AEGIS_COOKIE_SECURE=true`; worker, LLM-черновик и ИИ-пояснение — `false`, пока не включены режимами §11 и §12.
 - **Через edge (https):**
   - `/`, `/workspace`, `/workspace/infrastructure`, `/console` = 200; `/api/v1/health/ready` = 200;
   - `/api/docs` и `/api/openapi.json` = 404;
@@ -204,12 +210,12 @@ docker exec -it aegis-api python -m aegis_nexus.cli.create_admin --actor <пер
   Затем каталоги `/opt/aegis-nexus` и `/var/lib/aegis-nexus` удаляются вручную, после проверки путей.
 - **Бэкап с владельцами и ACL и пробное восстановление** — раздел 10. Пока для текущего релиза нет свежей копии с `RESTORE VERIFY: PASS`, стенд не используется для данных, которые нельзя потерять.
 
-## 9. Ограничения, проверяемые только на чистом Rocky 9
+## 9. Ограничения, проверяемые только на чистом Rocky 9 / AlmaLinux 9
 
 - SELinux Enforcing с `selinux-enabled` в Docker: метки `:Z` и `:z` на каталогах данных, edge-tls и шаблонах edge; контекст `container_t` у процессов.
 - Пакеты Docker CE, compose-plugin, container-selinux и certbot из EPEL на Rocky 9: точные версии.
 - firewalld в зоне провайдера; поведение `dhcpv6-client` и `cockpit` после их удаления — особенно сеть IPv6 у провайдера.
-- firewalld policies (firewalld ≥ 1.0, `--list-all-policies`) установщик не анализирует: на чистом Rocky 9 их нет, но после установки их нужно проверить вручную.
+- firewalld policies (firewalld ≥ 1.0, `--list-all-policies`) установщик не анализирует: на чистых Rocky 9 и AlmaLinux 9 их нет, но после установки их нужно проверить вручную.
 - IPv6 не поддерживается: на сервере не должно быть глобального IPv6-адреса и IPv6 default route, либо поддержку IPv6 нужно добавить отдельным решением.
 - Реальный выпуск и продление Let's Encrypt (staging, затем боевой); работа systemd-таймера.
 - sshd: порядок drop-in-файлов образа провайдера (`50-cloud-init.conf`) и итоговое `passwordauthentication no`.
@@ -256,7 +262,7 @@ CI проверяет установщик дважды: на подменённ
 - sha256 OpenAPI;
 - имя и владельца БД, её размер и число таблиц;
 - привилегии уровня БД (`database.acl`, элементы ACL по порядку), в том числе `REVOKE TEMPORARY` из 0013;
-- реестр миграций `0001`–`0014`;
+- реестр миграций `0001`–`0018`;
 - отпечаток владельцев и ACL — тот же запрос, что в `scripts/v14_6b2_restore_verify.sh`;
 - атрибуты ролей и членство;
 - sha256 и размер дампа, `roles.sql` и `files.tar`;
@@ -333,7 +339,7 @@ cd /secure/aegis-backups/aegis_cloud_<UTC>_<commit12> && sha256sum --check --str
    - формат `manifest.json` верный;
    - sha256 дампа, `roles.sql` и `files.tar` совпадает с манифестом;
    - `files.tar` содержит ровно объекты описи, sha256 каждого пересчитан; недопустимые имена (абсолютные, `..`, ссылки) отклоняются;
-   - в манифесте записаны миграции `0001`–`0014`.
+   - в манифесте записаны миграции `0001`–`0018`.
    Образ PostgreSQL с image ID из манифеста должен быть на хосте. Скрипт ничего не скачивает: при отказе он называет точную команду `docker pull <repo>@sha256:<digest>` (§10.5, шаг 2).
 2. Запускает временный PostgreSQL 17 `aegis-restore-verify-<UTC>-<rand>`:
    - образ — тот же image ID, что у `aegis-postgres` в момент бэкапа;
@@ -345,7 +351,7 @@ cd /secure/aegis-backups/aegis_cloud_<UTC>_<commit12> && sha256sum --check --str
 5. Восстанавливает БД: `pg_restore --create --exit-on-error`. База создаётся так, как записана в дампе: владелец, кодировка, привилегии уровня БД (`REVOKE TEMPORARY` из 0013), владельцы и ACL объектов. Владелец и привилегии БД должны совпасть с манифестом.
 6. Сверяет с рабочей БД на момент бэкапа:
    - отпечаток владельцев и ACL;
-   - `schema_migrations` = `0001`–`0014`;
+   - `schema_migrations` = `0001`–`0018`;
    - число таблиц;
    - каждая строка `ml_dataset_asset` и `import_job` восстановленной БД есть в описи `files.tar` с тем же sha256.
 7. Запускает **без изменений** `scripts/v14_6b2_restore_verify.sh` против временного сервера. Он делает второе восстановление во временную БД, сравнивает владельцев и ACL и выполняет проверки безопасности V14.6b.1 и V14.6b.2.
@@ -438,7 +444,7 @@ docker ps -a --filter label=aegis.restore-verify
    ```bash
    docker tag postgres@sha256:<digest> postgres:17-alpine
    ```
-3. **Чистая установка того же commit** (`release_commit` из манифеста) по §3–§5 на новом хосте. Установщик создаёт свои секреты (`app_db_password`, `postgres_admin_password`, `ml_fingerprint_key`), роли, пустую схему `0001`–`0014` и запускает API, frontend и edge. Администраторов (§7) **не создавать**, стенд не использовать.
+3. **Чистая установка того же commit** (`release_commit` из манифеста) по §3–§5 на новом хосте. Установщик создаёт свои секреты (`app_db_password`, `postgres_admin_password`, `ml_fingerprint_key`), роли, пустую схему `0001`–`0018` и запускает API, frontend и edge. Администраторов (§7) **не создавать**, стенд не использовать.
 4. **Восстановление** — одна команда, путь к ключу исходного стенда обязателен:
    ```bash
    sudo bash /opt/aegis-nexus/deploy/cloud/restore-stand.sh /secure/aegis-backups/aegis_cloud_<UTC>_<commit12> --new-stand --ml-fingerprint-key /root/source_ml_fingerprint_key
@@ -454,7 +460,7 @@ docker ps -a --filter label=aegis.restore-verify
    2. **Пробное восстановление** этой же копии во временный PostgreSQL 17 (`restore-verify.sh`) — должно быть `PASS`.
    3. **Стенд новый и пустой:**
       - в кластере только `postgres` и БД стенда;
-      - миграции `0001`–`0014`;
+      - миграции `0001`–`0018`;
       - ни одной строки ни в одной таблице, кроме `schema_migrations`;
       - атрибуты ролей и членство = манифест.
    4. Останавливаются `aegis-edge`, `aegis-frontend`, `aegis-api`; PostgreSQL продолжает работать. Других сессий к БД нет.
@@ -515,7 +521,7 @@ docker ps -a --filter label=aegis.restore-verify
 
 Не проверено в CI:
 - реальный другой хост (здесь тот же runner);
-- Rocky 9 с SELinux: метки восстановленных файлов (`:Z`/`:z` применяются при запуске контейнера);
+- Rocky 9 и AlmaLinux 9 с SELinux: метки восстановленных файлов (`:Z`/`:z` применяются при запуске контейнера);
 - датасеты и пакеты, загруженные через API: в CI строки и файлы создаются напрямую в том же формате, что пишет API.
 
 **Ограничение процедуры.** Восстанавливаются только файлы, на которые есть строки, и только на пустой стенд. Если копия не содержит файла хотя бы для одной строки, успешного восстановления нет: `restore-verify.sh` и `restore-stand.sh` отказывают.
@@ -529,3 +535,86 @@ CI-задание **Cloud demo · backup and restore** также прогоня
 - ошибку `pg_restore`.
 
 Для каждого отказа проверяется, что контейнеры, базы, роли, владельцы и ACL, миграции и число строк в таблицах не изменились. Секреты не должны попасть в argv, логи, манифест и evidence.
+
+## 11. Необязательно: worker подготовки данных (`--enable-worker`, `--enable-training`)
+
+По умолчанию worker выключен. Режимы ниже работают **только на уже установленном стенде того же релиза** (состояние `installed`, `--verify` проходит), для установки с нуля и сертификата не нужны и с `--issue-certificate` / `--harden-ssh` не сочетаются. Релиз должен содержать эти режимы (коммит с `compose.cloud-worker.yaml`); иначе установщик остановится.
+
+```bash
+export AEGIS_REPO_URL=https://github.com/McTrafka/aegis-nexus-fin.git
+export AEGIS_RELEASE_COMMIT=<40-hex> AEGIS_PUBLIC_HOSTNAME=<fqdn> AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
+bash install_cloud_demo.sh --enable-worker --preflight   # только чтение
+bash install_cloud_demo.sh --enable-worker --dry-run     # точный план, только чтение
+bash install_cloud_demo.sh --enable-worker               # включение
+bash install_cloud_demo.sh --enable-worker --verify      # проверка, только чтение
+```
+
+Что делает `--enable-worker`:
+
+- вызывает `scripts/v14_6b_worker_activate.sh` на **облачном** стеке (`AEGIS_ACTIVATE_STACK=cloud`): `--prepare`, затем `--enable`, затем `--enable --start-worker`;
+- создаёт секреты `worker_db_password` и `ml_split_key` (0400, uid 10001) и `AEGIS_ML_SPLIT_KEY_ID` в `.env`; три базовых секрета не меняются;
+- даёт роли `aegis_worker` право входа (SCRAM-пароль из `worker_db_password`);
+- подключает `compose.worker.yaml` и `compose.cloud-worker.yaml` **строго после** `compose.cloud.yaml`: API по-прежнему не публикует порт и держит `AEGIS_COOKIE_SECURE=true`;
+- `aegis-ml-worker`: 1 CPU, 512 MiB без swap, read-only, без capabilities, только сеть `aegis-internal` (`internal: true`, наружу выхода нет; проверяется).
+
+`--verify` дополнительно проверяет: worker healthy и без перезапусков; только `aegis-internal`; нет выхода наружу; `AEGIS_ML_WORKER_ENABLED=true` у API; `aegis_worker` может войти; `ml_split_key` не смонтирован в API; секреты 0400. Режим идемпотентен: повторный запуск ничего не меняет. Если запуск прервался между `--enable` и стартом worker, повторите ту же команду: она продолжит с места остановки.
+
+Обычная установка (без флагов) на стенде с worker сохраняет его и проверяет.
+
+### Экспериментальное обучение (`--enable-training`)
+
+Только вместе с worker (или после него). Требует отдельного решения владельца: это эксперимент (issue #93, миграция 0017), см. `docs/experimental_training/DESIGN.md`.
+
+```bash
+bash install_cloud_demo.sh --enable-training --preflight
+bash install_cloud_demo.sh --enable-training --dry-run
+bash install_cloud_demo.sh --enable-training
+```
+
+Установщик включает флаг `AEGIS_ML_EXTERNAL_TRAINING_ENABLED` для API и worker и переключатель в БД (`aegis_set_external_training(true, …)`). Право `experimental_ml` на датасет (`aegis_grant_dataset_use`) установщик **не выдаёт**: это шаг оператора по процедуре из DESIGN.md. После включения обучения проверки безопасности v14_6b (`ml_training_run = 0`) пропускаются с предупреждением, а `scripts/v14_6b_worker_activate.sh` вручную запускается только с `AEGIS_ACTIVATE_ALLOW_TRAINING_RUNS=1`.
+
+## 12. Необязательно: локальное ИИ-пояснение (`--enable-llm`, Ollama на CPU)
+
+По умолчанию ИИ-пояснение выключено. Включение: локальный Ollama в контейнере `aegis-ollama` и три флага API. Контейнер сидит только в `aegis-internal` (`internal: true`), **наружу выхода нет**; веса и образ в сеть не тянутся.
+
+**Подготовка (оператор, один раз, без интернета на стенде).** Образ Ollama и веса модели `qwen2.5:7b-instruct` переносятся заранее, по `docs/llm_draft/RUNBOOK_LINUX.md`:
+
+```bash
+# на машине с интернетом: образ с digest, затем перенос на сервер
+docker pull ollama/ollama@sha256:<digest>
+docker save ollama/ollama@sha256:<digest> | gzip > ollama-image.tar.gz
+# на сервере
+gunzip -c ollama-image.tar.gz | docker load
+# веса: распаковать в каталог, который монтируется только на чтение; владелец 10001
+mkdir -p /var/lib/aegis-nexus/ollama/models
+tar -C /var/lib/aegis-nexus/ollama/models -xzf ollama-models.tar.gz
+chown -R 10001:10001 /var/lib/aegis-nexus/ollama
+```
+
+Манифест модели должен лежать в `/var/lib/aegis-nexus/ollama/models/manifests/registry.ollama.ai/library/qwen2.5/7b-instruct`. Образ задаётся **только** строкой `repo@sha256:<64 hex>`; тег без digest установщик отклоняет и образ никогда не скачивает.
+
+```bash
+export AEGIS_REPO_URL=https://github.com/McTrafka/aegis-nexus-fin.git
+export AEGIS_RELEASE_COMMIT=<40-hex> AEGIS_PUBLIC_HOSTNAME=<fqdn> AEGIS_EXPECTED_PUBLIC_IP=<ipv4>
+export AEGIS_OLLAMA_IMAGE=ollama/ollama@sha256:<digest>
+bash install_cloud_demo.sh --enable-llm --preflight   # только чтение
+bash install_cloud_demo.sh --enable-llm --dry-run     # точный план, только чтение
+bash install_cloud_demo.sh --enable-llm               # включение
+bash install_cloud_demo.sh --enable-llm --verify      # проверка, только чтение
+```
+
+Без образа по digest, без образа на хосте или без весов `--enable-llm` останавливается до любых изменений. `--enable-llm` и `--enable-worker` можно указать вместе.
+
+`--verify` дополнительно проверяет: `aegis-ollama` healthy; только `aegis-internal`; нет выхода наружу (проба из образа API в `aegis-internal`); у API включены `AEGIS_LLM_EXPLAIN_ENABLED` и `AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED`; эндпоинт пояснения без входа отвечает 401/403 (503 здесь был бы признаком выключенного флага); у API по-прежнему `AEGIS_COOKIE_SECURE=true` и нет опубликованного порта.
+
+**Ресурсы и задержка.**
+
+| Контейнер | Лимиты |
+|---|---|
+| `aegis-ollama` | 6 CPU, 12 GiB |
+| `aegis-ml-worker` (если включён) | 1 CPU, 512 MiB |
+
+- На CPU без GPU одно пояснение занимает от нескольких десятков секунд до ~2 минут на прогретой модели; первый запрос после запуска дольше (загрузка весов в память).
+- Frontend ждёт ответ до 15 минут, поэтому длинная генерация не считается ошибкой.
+- Одновременно обрабатывается не больше 2 заданий; процесс API один (замок), лишние запросы получают отказ, а не очередь.
+- Данные только синтетические; внешнего обучения и inference нет.

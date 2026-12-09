@@ -1,0 +1,43 @@
+# AEGIS NEXUS — cloud demo: the ML prepare worker (opt-in; experimental training optional).
+#
+#   docker compose --env-file .env -f compose.yaml -f compose.backend.yaml -f compose.worker.yaml \
+#       -f compose.cloud.yaml -f compose.cloud-worker.yaml [-f compose.cloud-llm.yaml] --profile worker ...
+#
+# Used only by `install_cloud_demo.sh --enable-worker` (README_DEPLOY_CLOUD_DEMO.md) and by
+# scripts/v14_6b_worker_activate.sh with AEGIS_ACTIVATE_STACK=cloud. The default cloud install never
+# loads it. It MUST be loaded after compose.worker.yaml (which defines ml-worker) and after
+# compose.cloud.yaml (published ports of api and frontend removed with !reset, Secure cookies):
+# the activation script without the cloud files would publish the API on the LAN address and turn
+# the Secure cookie off, which must never happen on a public server.
+#
+# compose.cloud.yaml forces AEGIS_ML_WORKER_ENABLED=false on the api; this overlay hands the flag
+# back to .env (the one parameter that api and worker share, compose.worker.yaml, C0.8). It stays
+# false until `--enable-worker` has generated the worker secrets, the split key ID and the role.
+# Isolation of ml-worker is exactly compose.worker.yaml: aegis-internal only (no egress), no
+# published ports, quarantine read-only, read-only root FS, 1 CPU, 512 MiB without swap,
+# cap_drop ALL, uid/gid 10001. The worker itself exits with code 3 if it can reach the internet.
+#
+# AEGIS_ML_EXTERNAL_TRAINING_ENABLED (issue #93) is the server flag of experimental training on an
+# external dataset version; it is false unless `--enable-training` writes it to .env. Training also
+# needs the database switch aegis_set_external_training() and the experimental_ml grant of one
+# account (docs/experimental_training/DESIGN.md); neither is a file setting.
+services:
+  api:
+    environment:
+      AEGIS_ML_WORKER_ENABLED: ${AEGIS_ML_WORKER_ENABLED:-false}
+      AEGIS_ML_EXTERNAL_TRAINING_ENABLED: ${AEGIS_ML_EXTERNAL_TRAINING_ENABLED:-false}
+
+  ml-worker:
+    environment:
+      AEGIS_ML_EXTERNAL_TRAINING_ENABLED: ${AEGIS_ML_EXTERNAL_TRAINING_ENABLED:-false}
+    # The worker touches /tmp/aegis-worker.alive on every loop and while it holds a job.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, sys, time; sys.exit(0 if time.time() - os.stat('/tmp/aegis-worker.alive').st_mtime < 180 else 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
