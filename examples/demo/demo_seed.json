@@ -1,0 +1,1556 @@
+{
+  "_note": "СИНТЕТИЧЕСКИЕ данные демо-стенда AEGIS NEXUS (модель AEGIS-DEMO-INFRA-1.0). Не описывают реальную организацию. Названия совпадают с демо-стендом aegis-fin, чтобы потом работал scripts/fin_demo_parameters.py. Топология (связи, веса, группы) реконструирована по описанию демо: число затронутых активов в детерминированном расчёте — 20/3/4/5. Ссылки на компоненты — по external_key.",
+  "infrastructure": {
+    "schema_version": "1.0",
+    "model": {
+      "name": "Демо-контур: региональный сервис-провайдер (синтетический)",
+      "description": "Синтетическая демонстрационная модель AEGIS-DEMO-INFRA-1.0. Не описывает реальную организацию. Веса, вероятности распространения, задержки, RTO/RPO и составы групп резервирования — допущения для демонстрации, а не измерения."
+    },
+    "business_services": [
+      {
+        "external_key": "svc-payments",
+        "name": "Онлайн-платежи клиентов",
+        "criticality": "critical",
+        "rto_target_minutes": 30,
+        "rpo_target_minutes": 5
+      },
+      {
+        "external_key": "svc-portal",
+        "name": "Личный кабинет клиента",
+        "criticality": "high",
+        "rto_target_minutes": 120,
+        "rpo_target_minutes": 15
+      },
+      {
+        "external_key": "svc-billing",
+        "name": "Выставление счетов",
+        "criticality": "high",
+        "rto_target_minutes": 240,
+        "rpo_target_minutes": 60
+      },
+      {
+        "external_key": "svc-support",
+        "name": "Обслуживание обращений",
+        "criticality": "medium",
+        "rto_target_minutes": 480,
+        "rpo_target_minutes": 60
+      },
+      {
+        "external_key": "svc-office",
+        "name": "Внутренний офис и документооборот",
+        "criticality": "low",
+        "rto_target_minutes": 720,
+        "rpo_target_minutes": 240
+      }
+    ],
+    "components": [
+      {
+        "external_key": "power-ups",
+        "name": "Электропитание ЦОД (ИБП)",
+        "component_type": "power",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "virt-cluster",
+        "name": "Кластер виртуализации",
+        "component_type": "virtualization",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "backup",
+        "name": "Система резервного копирования",
+        "component_type": "backup",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "ntp",
+        "name": "Сервер времени NTP",
+        "component_type": "infrastructure_service",
+        "criticality": "low",
+        "capacity": 100
+      },
+      {
+        "external_key": "dns",
+        "name": "Внутренний DNS",
+        "component_type": "network_service",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "directory",
+        "name": "Служба каталогов",
+        "component_type": "identity",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "pki",
+        "name": "Удостоверяющий центр PKI",
+        "component_type": "security",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "fw-1",
+        "name": "Межсетевой экран периметра 1",
+        "component_type": "network_security",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "fw-2",
+        "name": "Межсетевой экран периметра 2",
+        "component_type": "network_security",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "lb-1",
+        "name": "Балансировщик нагрузки 1",
+        "component_type": "network",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "lb-2",
+        "name": "Балансировщик нагрузки 2",
+        "component_type": "network",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "waf",
+        "name": "WAF веб-приложений",
+        "component_type": "network_security",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "vpn",
+        "name": "VPN-шлюз удалённого доступа",
+        "component_type": "network_security",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "siem",
+        "name": "SIEM мониторинга безопасности",
+        "component_type": "security",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "storage-1",
+        "name": "Объектное хранилище (узел 1)",
+        "component_type": "storage",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "storage-2",
+        "name": "Объектное хранилище (узел 2)",
+        "component_type": "storage",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "storage-3",
+        "name": "Объектное хранилище (узел 3)",
+        "component_type": "storage",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "db-core-1",
+        "name": "СУБД ядра (узел 1)",
+        "component_type": "database",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "db-core-2",
+        "name": "СУБД ядра (узел 2)",
+        "component_type": "database",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "db-billing",
+        "name": "СУБД биллинга",
+        "component_type": "database",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "db-crm",
+        "name": "СУБД CRM",
+        "component_type": "database",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "auth",
+        "name": "Сервис аутентификации клиентов",
+        "component_type": "application",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "payments",
+        "name": "Платёжный сервис",
+        "component_type": "application",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "acquirer-gw",
+        "name": "Шлюз банка-эквайера",
+        "component_type": "gateway",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "billing",
+        "name": "Биллинг",
+        "component_type": "application",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "bus",
+        "name": "Интеграционная шина",
+        "component_type": "middleware",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "portal",
+        "name": "Портал клиентов",
+        "component_type": "application",
+        "criticality": "critical",
+        "capacity": 100
+      },
+      {
+        "external_key": "mobile-api",
+        "name": "API мобильного приложения",
+        "component_type": "application",
+        "criticality": "high",
+        "capacity": 100
+      },
+      {
+        "external_key": "crm",
+        "name": "CRM обслуживания клиентов",
+        "component_type": "application",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "edo",
+        "name": "Электронный документооборот",
+        "component_type": "application",
+        "criticality": "medium",
+        "capacity": 100
+      },
+      {
+        "external_key": "mail",
+        "name": "Почтовый сервер",
+        "component_type": "application",
+        "criticality": "low",
+        "capacity": 100
+      },
+      {
+        "external_key": "sms",
+        "name": "SMS-провайдер",
+        "component_type": "external_service",
+        "criticality": "medium",
+        "capacity": 100
+      }
+    ],
+    "dependencies": [
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "virt-cluster",
+        "dependency_type": "hard",
+        "weight": 0.95,
+        "propagation_probability": 0.9,
+        "delay_steps": 0
+      },
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "fw-1",
+        "dependency_type": "hard",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "fw-2",
+        "dependency_type": "hard",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "storage-1",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.6,
+        "delay_steps": 2
+      },
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "storage-2",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.6,
+        "delay_steps": 2
+      },
+      {
+        "provider_id": "power-ups",
+        "dependent_id": "storage-3",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.6,
+        "delay_steps": 2
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "db-core-1",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "db-core-2",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "db-billing",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "db-crm",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "auth",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "payments",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "billing",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "bus",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "portal",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "mobile-api",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "crm",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "edo",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "virt-cluster",
+        "dependent_id": "mail",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "fw-1",
+        "dependent_id": "lb-1",
+        "dependency_type": "capacity",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "fw-2",
+        "dependent_id": "lb-2",
+        "dependency_type": "capacity",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "lb-1",
+        "dependent_id": "waf",
+        "dependency_type": "capacity",
+        "weight": 0.7,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "lb-2",
+        "dependent_id": "waf",
+        "dependency_type": "capacity",
+        "weight": 0.7,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "fw-1",
+        "dependent_id": "vpn",
+        "dependency_type": "hard",
+        "weight": 0.6,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "fw-1",
+        "dependent_id": "siem",
+        "dependency_type": "control",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "waf",
+        "dependent_id": "portal",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "waf",
+        "dependent_id": "mobile-api",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "db-core-1",
+        "dependent_id": "payments",
+        "dependency_type": "hard",
+        "weight": 0.8,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "db-core-2",
+        "dependent_id": "payments",
+        "dependency_type": "data",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 2
+      },
+      {
+        "provider_id": "db-core-1",
+        "dependent_id": "auth",
+        "dependency_type": "data",
+        "weight": 0.8,
+        "propagation_probability": 0.5,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "db-core-2",
+        "dependent_id": "auth",
+        "dependency_type": "data",
+        "weight": 0.6,
+        "propagation_probability": 0.5,
+        "delay_steps": 2
+      },
+      {
+        "provider_id": "db-billing",
+        "dependent_id": "billing",
+        "dependency_type": "data",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 0
+      },
+      {
+        "provider_id": "db-crm",
+        "dependent_id": "crm",
+        "dependency_type": "data",
+        "weight": 0.9,
+        "propagation_probability": 0.8,
+        "delay_steps": 0
+      },
+      {
+        "provider_id": "acquirer-gw",
+        "dependent_id": "payments",
+        "dependency_type": "hard",
+        "weight": 0.9,
+        "propagation_probability": 0.9,
+        "delay_steps": 0
+      },
+      {
+        "provider_id": "payments",
+        "dependent_id": "portal",
+        "dependency_type": "soft",
+        "weight": 0.7,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "payments",
+        "dependent_id": "billing",
+        "dependency_type": "data",
+        "weight": 0.7,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "payments",
+        "dependent_id": "mobile-api",
+        "dependency_type": "soft",
+        "weight": 0.6,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "bus",
+        "dependent_id": "payments",
+        "dependency_type": "hard",
+        "weight": 0.6,
+        "propagation_probability": 0.9,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "bus",
+        "dependent_id": "billing",
+        "dependency_type": "hard",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "bus",
+        "dependent_id": "crm",
+        "dependency_type": "hard",
+        "weight": 0.8,
+        "propagation_probability": 0.7,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "auth",
+        "dependent_id": "portal",
+        "dependency_type": "hard",
+        "weight": 0.85,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "auth",
+        "dependent_id": "mobile-api",
+        "dependency_type": "hard",
+        "weight": 0.85,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "directory",
+        "dependent_id": "auth",
+        "dependency_type": "hard",
+        "weight": 0.7,
+        "propagation_probability": 0.8,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "directory",
+        "dependent_id": "edo",
+        "dependency_type": "data",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "pki",
+        "dependent_id": "auth",
+        "dependency_type": "control",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "ntp",
+        "dependent_id": "directory",
+        "dependency_type": "soft",
+        "weight": 0.4,
+        "propagation_probability": 0.5,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "dns",
+        "dependent_id": "bus",
+        "dependency_type": "soft",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "sms",
+        "dependent_id": "auth",
+        "dependency_type": "soft",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "storage-1",
+        "dependent_id": "backup",
+        "dependency_type": "data",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "storage-2",
+        "dependent_id": "backup",
+        "dependency_type": "data",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      },
+      {
+        "provider_id": "storage-3",
+        "dependent_id": "backup",
+        "dependency_type": "data",
+        "weight": 0.5,
+        "propagation_probability": 0.6,
+        "delay_steps": 1
+      }
+    ],
+    "service_components": [
+      {
+        "service_id": "svc-payments",
+        "component_id": "payments",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "acquirer-gw",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "auth",
+        "mandatory": true,
+        "weight": 0.8,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "db-core-1",
+        "mandatory": true,
+        "weight": 0.9,
+        "redundancy_group_id": "rg-db-core"
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "db-core-2",
+        "mandatory": true,
+        "weight": 0.9,
+        "redundancy_group_id": "rg-db-core"
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "fw-1",
+        "mandatory": true,
+        "weight": 0.6,
+        "redundancy_group_id": "rg-fw"
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "fw-2",
+        "mandatory": true,
+        "weight": 0.6,
+        "redundancy_group_id": "rg-fw"
+      },
+      {
+        "service_id": "svc-payments",
+        "component_id": "bus",
+        "mandatory": true,
+        "weight": 0.7,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "portal",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "mobile-api",
+        "mandatory": false,
+        "weight": 0.6,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "auth",
+        "mandatory": true,
+        "weight": 0.8,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "waf",
+        "mandatory": true,
+        "weight": 0.7,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "lb-1",
+        "mandatory": true,
+        "weight": 0.7,
+        "redundancy_group_id": "rg-lb"
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "lb-2",
+        "mandatory": true,
+        "weight": 0.7,
+        "redundancy_group_id": "rg-lb"
+      },
+      {
+        "service_id": "svc-portal",
+        "component_id": "sms",
+        "mandatory": false,
+        "weight": 0.4,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "billing",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "db-billing",
+        "mandatory": true,
+        "weight": 0.9,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "bus",
+        "mandatory": true,
+        "weight": 0.6,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "storage-1",
+        "mandatory": false,
+        "weight": 0.5,
+        "redundancy_group_id": "rg-storage"
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "storage-2",
+        "mandatory": false,
+        "weight": 0.5,
+        "redundancy_group_id": "rg-storage"
+      },
+      {
+        "service_id": "svc-billing",
+        "component_id": "storage-3",
+        "mandatory": false,
+        "weight": 0.5,
+        "redundancy_group_id": "rg-storage"
+      },
+      {
+        "service_id": "svc-support",
+        "component_id": "crm",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-support",
+        "component_id": "db-crm",
+        "mandatory": true,
+        "weight": 0.9,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-support",
+        "component_id": "mail",
+        "mandatory": false,
+        "weight": 0.5,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-support",
+        "component_id": "vpn",
+        "mandatory": false,
+        "weight": 0.4,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-office",
+        "component_id": "edo",
+        "mandatory": true,
+        "weight": 1.0,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-office",
+        "component_id": "mail",
+        "mandatory": true,
+        "weight": 0.6,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-office",
+        "component_id": "directory",
+        "mandatory": true,
+        "weight": 0.7,
+        "redundancy_group_id": null
+      },
+      {
+        "service_id": "svc-office",
+        "component_id": "backup",
+        "mandatory": false,
+        "weight": 0.4,
+        "redundancy_group_id": null
+      }
+    ],
+    "redundancy_groups": [
+      {
+        "external_key": "rg-db-core",
+        "mode": "active_passive",
+        "members": [
+          "db-core-1",
+          "db-core-2"
+        ],
+        "min_required": null,
+        "failover_delay_steps": 1,
+        "common_cause_group_id": null
+      },
+      {
+        "external_key": "rg-fw",
+        "mode": "active_active",
+        "members": [
+          "fw-1",
+          "fw-2"
+        ],
+        "min_required": null,
+        "failover_delay_steps": 0,
+        "common_cause_group_id": null
+      },
+      {
+        "external_key": "rg-lb",
+        "mode": "active_active",
+        "members": [
+          "lb-1",
+          "lb-2"
+        ],
+        "min_required": null,
+        "failover_delay_steps": 0,
+        "common_cause_group_id": null
+      },
+      {
+        "external_key": "rg-storage",
+        "mode": "k_of_n",
+        "members": [
+          "storage-1",
+          "storage-2",
+          "storage-3"
+        ],
+        "min_required": 2,
+        "failover_delay_steps": 0,
+        "common_cause_group_id": null
+      }
+    ],
+    "provenance": [
+      {
+        "entity_type": "component",
+        "entity_key": "power-ups",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "virt-cluster",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "backup",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "ntp",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "dns",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "directory",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "pki",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "fw-1",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "fw-2",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "lb-1",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "lb-2",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "waf",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "vpn",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "siem",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "storage-1",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "storage-2",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "storage-3",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "db-core-1",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "db-core-2",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "db-billing",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "db-crm",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "auth",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "payments",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "acquirer-gw",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "billing",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "bus",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "portal",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "mobile-api",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "crm",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "edo",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "mail",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      },
+      {
+        "entity_type": "component",
+        "entity_key": "sms",
+        "field_name": null,
+        "source_type": "synthetic",
+        "source_ref": "AEGIS-DEMO-INFRA-1.0",
+        "observed_at": "2026-11-01T00:00:00Z",
+        "confidence": 0.5,
+        "verified_by_role": null,
+        "verification_status": "unverified",
+        "note": "Синтетические данные для демонстрации; не измерение."
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "Демо: шифровальщик в СУБД ядра",
+      "description": "Синтетический сценарий: шифрование обоих узлов СУБД ядра.",
+      "seeds": [
+        {
+          "component": "db-core-1",
+          "initial_state": "failed",
+          "start_step": 0,
+          "initial_failure_probability": "0.7"
+        },
+        {
+          "component": "db-core-2",
+          "initial_state": "degraded",
+          "start_step": 0,
+          "initial_failure_probability": "0.4"
+        }
+      ]
+    },
+    {
+      "name": "Демо: атака на шлюз банка-эквайера",
+      "description": "Синтетический сценарий: недоступность внешнего шлюза банка-эквайера.",
+      "seeds": [
+        {
+          "component": "acquirer-gw",
+          "initial_state": "failed",
+          "start_step": 0,
+          "initial_failure_probability": "0.5"
+        }
+      ]
+    },
+    {
+      "name": "Демо: компрометация периметра",
+      "description": "Синтетический сценарий: компрометация межсетевого экрана периметра 1, деградация балансировки и WAF.",
+      "seeds": [
+        {
+          "component": "fw-1",
+          "initial_state": "failed",
+          "start_step": 0,
+          "initial_failure_probability": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "Демо: отказ электропитания ЦОД",
+      "description": "Синтетический сценарий: отказ ИБП и каскад через кластер виртуализации.",
+      "seeds": [
+        {
+          "component": "power-ups",
+          "initial_state": "failed",
+          "start_step": 0,
+          "initial_failure_probability": "0.3"
+        }
+      ]
+    }
+  ],
+  "parameter_sets": [
+    {
+      "name": "Демо: Монте-Карло 500 итераций",
+      "mode": "monte_carlo",
+      "max_steps": 12,
+      "step_duration_minutes": "15",
+      "monte_carlo_iterations": 500
+    },
+    {
+      "name": "Демо: детерминированный расчёт",
+      "mode": "deterministic",
+      "max_steps": 12,
+      "step_duration_minutes": "15",
+      "monte_carlo_iterations": null
+    }
+  ],
+  "protective_controls": [
+    {
+      "key": "backup",
+      "name": "Демо: неизменяемые резервные копии и EDR на СУБД",
+      "control_type": "preventive",
+      "description": "Снижает вероятность шифрования узлов СУБД ядра."
+    },
+    {
+      "key": "power",
+      "name": "Демо: резервный ввод питания и ДГУ",
+      "control_type": "preventive",
+      "description": "Снижает вероятность отказа электропитания ЦОД."
+    },
+    {
+      "key": "bank",
+      "name": "Демо: резервный канал к банку-эквайеру",
+      "control_type": "preventive",
+      "description": "Снижает вероятность недоступности шлюза банка-эквайера."
+    },
+    {
+      "key": "perimeter",
+      "name": "Демо: сегментация и IPS на периметре",
+      "control_type": "preventive",
+      "description": "Снижает вероятность компрометации межсетевого экрана периметра."
+    }
+  ],
+  "control_sets": [
+    {
+      "name": "Демо: базовый набор мер защиты",
+      "effects": [
+        {
+          "control": "backup",
+          "component": "db-core-1",
+          "parameter_name": "failure_probability_multiplier",
+          "multiplier": "0.3"
+        },
+        {
+          "control": "backup",
+          "component": "db-core-2",
+          "parameter_name": "failure_probability_multiplier",
+          "multiplier": "0.3"
+        },
+        {
+          "control": "bank",
+          "component": "acquirer-gw",
+          "parameter_name": "failure_probability_multiplier",
+          "multiplier": "0.5"
+        },
+        {
+          "control": "perimeter",
+          "component": "fw-1",
+          "parameter_name": "failure_probability_multiplier",
+          "multiplier": "0.4"
+        },
+        {
+          "control": "power",
+          "component": "power-ups",
+          "parameter_name": "failure_probability_multiplier",
+          "multiplier": "0.3"
+        }
+      ]
+    }
+  ],
+  "demo_runs": {
+    "_note": "Исходный запуск риска: Монте-Карло без мер по сценарию риска.",
+    "monte_carlo_parameter_set_name": "Демо: Монте-Карло 500 итераций",
+    "master_seed": 20261211
+  },
+  "risks": [
+    {
+      "code": "DEMO-R01",
+      "title": "Отказ электропитания ЦОД останавливает большую часть контура",
+      "category": "availability",
+      "scenario": "Демо: отказ электропитания ЦОД",
+      "description": "Демонстрационный риск на синтетических данных. Основан на моделировании сценария «Демо: отказ электропитания цод» на модели «Демо-контур» v9: 500 вероятностных повторов, без мер и с мерами защиты при одинаковых случайных событиях. Средний показатель последствий: 13,5 без мер и 3,7 с мерами — снижение на 73 %. Это расчётная оценка, а не данные реального инцидента.",
+      "assets": [
+        "power-ups",
+        "virt-cluster"
+      ],
+      "assessment": {
+        "likelihood": 4,
+        "impact": 4,
+        "residual_likelihood": 2,
+        "residual_impact": 4,
+        "rationale": "Допущение для демонстрации: вероятность — по вероятности начального отказа в сценарии, последствие — по детерминированному расчёту (20 затронутых активов) и критичности сервисов. Остаточная оценка — после набора мер «Демо: базовый набор мер защиты» (снижение 73 %)."
+      },
+      "action": {
+        "action_type": "mitigate",
+        "title": "Внедрить меру «резервный ввод питания и ДГУ»",
+        "description": "Мера из набора «Демо: базовый набор мер защиты». В моделировании снижает среднее последствие на 73 %."
+      }
+    },
+    {
+      "code": "DEMO-R02",
+      "title": "Недоступность шлюза банка-эквайера останавливает онлайн-платежи",
+      "category": "third_party",
+      "scenario": "Демо: атака на шлюз банка-эквайера",
+      "description": "Демонстрационный риск на синтетических данных. Основан на моделировании сценария «Демо: атака на шлюз банка-эквайера» на модели «Демо-контур» v9: 500 вероятностных повторов, без мер и с мерами защиты при одинаковых случайных событиях. Средний показатель последствий: 2,9 без мер и 1,4 с мерами — снижение на 50 %. Это расчётная оценка, а не данные реального инцидента.",
+      "assets": [
+        "acquirer-gw",
+        "payments"
+      ],
+      "assessment": {
+        "likelihood": 4,
+        "impact": 4,
+        "residual_likelihood": 2,
+        "residual_impact": 4,
+        "rationale": "Допущение для демонстрации: вероятность — по вероятности начального отказа в сценарии, последствие — по детерминированному расчёту (4 затронутых активов) и критичности сервисов. Остаточная оценка — после набора мер «Демо: базовый набор мер защиты» (снижение 50 %)."
+      },
+      "action": {
+        "action_type": "mitigate",
+        "title": "Внедрить меру «резервный канал к банку-эквайеру»",
+        "description": "Мера из набора «Демо: базовый набор мер защиты». В моделировании снижает среднее последствие на 50 %."
+      }
+    },
+    {
+      "code": "DEMO-R03",
+      "title": "Компрометация периметра открывает доступ к клиентским сервисам",
+      "category": "cyber",
+      "scenario": "Демо: компрометация периметра",
+      "description": "Демонстрационный риск на синтетических данных. Основан на моделировании сценария «Демо: компрометация периметра» на модели «Демо-контур» v9: 500 вероятностных повторов, без мер и с мерами защиты при одинаковых случайных событиях. Средний показатель последствий: 3,5 без мер и 1,4 с мерами — снижение на 61 %. Это расчётная оценка, а не данные реального инцидента.",
+      "assets": [
+        "fw-1",
+        "lb-1",
+        "waf"
+      ],
+      "assessment": {
+        "likelihood": 4,
+        "impact": 4,
+        "residual_likelihood": 2,
+        "residual_impact": 4,
+        "rationale": "Допущение для демонстрации: вероятность — по вероятности начального отказа в сценарии, последствие — по детерминированному расчёту (3 затронутых активов) и критичности сервисов. Остаточная оценка — после набора мер «Демо: базовый набор мер защиты» (снижение 61 %)."
+      },
+      "action": {
+        "action_type": "mitigate",
+        "title": "Внедрить меру «сегментация и IPS на периметре»",
+        "description": "Мера из набора «Демо: базовый набор мер защиты». В моделировании снижает среднее последствие на 61 %."
+      }
+    },
+    {
+      "code": "DEMO-R04",
+      "title": "Шифровальщик в СУБД ядра нарушает аутентификацию и платежи",
+      "category": "cyber",
+      "scenario": "Демо: шифровальщик в СУБД ядра",
+      "description": "Демонстрационный риск на синтетических данных. Основан на моделировании сценария «Демо: шифровальщик в субд ядра» на модели «Демо-контур» v9: 500 вероятностных повторов, без мер и с мерами защиты при одинаковых случайных событиях. Средний показатель последствий: 5,2 без мер и 1,5 с мерами — снижение на 71 %. Это расчётная оценка, а не данные реального инцидента.",
+      "assets": [
+        "db-core-1",
+        "db-core-2"
+      ],
+      "assessment": {
+        "likelihood": 4,
+        "impact": 4,
+        "residual_likelihood": 2,
+        "residual_impact": 4,
+        "rationale": "Допущение для демонстрации: вероятность — по вероятности начального отказа в сценарии, последствие — по детерминированному расчёту (5 затронутых активов) и критичности сервисов. Остаточная оценка — после набора мер «Демо: базовый набор мер защиты» (снижение 71 %)."
+      },
+      "action": {
+        "action_type": "mitigate",
+        "title": "Внедрить меру «неизменяемые резервные копии и EDR на СУБД»",
+        "description": "Мера из набора «Демо: базовый набор мер защиты». В моделировании снижает среднее последствие на 71 %."
+      }
+    }
+  ]
+}
