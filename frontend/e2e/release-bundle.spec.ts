@@ -97,7 +97,7 @@ for (const [name, minStage2, minStage3, minStage4, minStage5, minStage6, minStag
   ['install_frontend_0_11_1.sh', 6, 13, 8, 3, 6, 6, 0, 0, 0, ''],
   ['install_frontend_0_11_2.sh', 6, 13, 8, 3, 6, 6, 3, 0, 0, ''],
   ['install_frontend_0_12_0.sh', 6, 13, 8, 3, 6, 6, 3, 7, 0, ''],
-  ['install_frontend_0_12_1.sh', 6, 13, 8, 3, 6, 6, 3, 7, 7, ''],
+  ['install_frontend_0_12_1.sh', 6, 13, 8, 3, 6, 6, 3, 7, 17, ''],
 ] as const) {
   test(`production-бандл проходит проверку маркеров ${name}`, async ({ request }) => {
     const file = await productionBundle(request);
@@ -273,6 +273,16 @@ test('проверка 0.12.1 падает без маркеров 0.12.1 (фи�
     ['Money view of risks', 'Risks'],
     ['Қаржылық салдар', 'Салдар'],
     ['Тәуекелдердің ақшалай бағасы', 'Тәуекел бағасы'],
+    ['Оба запуска — для сравнения', 'Оба запуска'],
+    ['Both runs — for comparison', 'Both runs'],
+    ['Екі іске қосу — салыстыру үшін', 'Екі іске қосу'],
+    ['Запустить оба расчёта', 'Запустить'],
+    ['Ожидаемый ущерб от сценария', 'Ущерб'],
+    ['Expected damage from the scenario', 'Damage'],
+    ['Сценарийден күтілетін залал', 'Залал'],
+    ['Критических и высоких: до мер', 'Критических'],
+    ['Critical and high: before controls', 'Critical'],
+    ['Күрделі және жоғары: шараларға дейін', 'Күрделі'],
   ] as const) {
     const missing = join(dir, `missing-${replacement.replace(/\W/g, '_')}.js`);
     writeFileSync(missing, without(real, marker, replacement), 'utf8');

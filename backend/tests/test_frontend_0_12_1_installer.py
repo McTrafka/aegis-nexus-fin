@@ -44,7 +44,7 @@ STAGE9_FILES = ("frontend/src/i18n/messages/fin.ts", "frontend/src/lib/finance.t
                 "frontend/src/components/FinancialParams.tsx", "frontend/src/components/ComparisonEconomics.tsx",
                 "frontend/src/components/RiskFinancialBlock.tsx", "frontend/src/pages/ControlsPage.tsx")
 STAGE10_FILES = ("frontend/src/components/WorkspaceEconomics.tsx", "frontend/src/components/WorkspaceServiceFinancials.tsx",
-                 "frontend/src/components/RiskMoneyCard.tsx")
+                 "frontend/src/components/RiskMoneyCard.tsx", "frontend/src/components/FlushLink.tsx")
 RELEASE_FILES = [
     "install_frontend_0_12_1.sh", "README_RELEASE_FRONTEND_0_12_1.md", "compose.yaml", "compose.backend.yaml",
     "frontend/Dockerfile", "frontend/nginx.conf", "frontend/package.json", "frontend/package-lock.json", CONTRACT,
@@ -144,6 +144,12 @@ STAGE10 = (
     'const F4={wsRunFinTitle:"Финансовые последствия",ovMoneyTitle:"Денежная оценка рисков",colBreakdown:"Составляющие ущерба"};'
     'const F5={wsRunFinTitle:"Financial impact",ovMoneyTitle:"Money view of risks"};'
     'const F6={wsRunFinTitle:"Қаржылық салдар",ovMoneyTitle:"Тәуекелдердің ақшалай бағасы"};'
+    'const P1={nsKindBoth:"Оба запуска — для сравнения",nsLaunchPair:"Запустить оба расчёта",roSumFinLoss:"Ожидаемый ущерб от сценария: {v}.",'
+    'ovKpiBeforeAfter:"Критических и высоких: до мер {before} → после мер {after}"};'
+    'const P2={nsKindBoth:"Both runs — for comparison",roSumFinLoss:"Expected damage from the scenario: {v}.",'
+    'ovKpiBeforeAfter:"Critical and high: before controls {before} → after controls {after}"};'
+    'const P3={nsKindBoth:"Екі іске қосу — салыстыру үшін",roSumFinLoss:"Сценарийден күтілетін залал: {v}.",'
+    'ovKpiBeforeAfter:"Күрделі және жоғары: шараларға дейін {before} → шаралардан кейін {after}"};'
 )
 OLD_IMPACT = 'f=`При отказе пострадают ${n}: ${l}`;'  # the 0.9.0 map text, reworded by the audit of 2026-12-01
 GOOD_BUNDLE = BASE_0_6_1 + STAGE2 + STAGE3 + STAGE4 + STAGE5 + STAGE6 + STAGE7 + STAGE8 + STAGE9 + STAGE10
@@ -486,7 +492,10 @@ def test_bundle_markers() -> None:
     assert ("STAGE9_MARKERS=('Ущерб по бизнес-сервисам' 'Экономика мер' 'Штраф за нарушение RTO' 'Loss by business service'\n"
             "    'Economics of security controls' 'Бизнес-сервистер бойынша шығын' 'Шаралар экономикасы')") in text
     assert ("STAGE10_MARKERS=('Финансовые последствия' 'Денежная оценка рисков' 'Составляющие ущерба' 'Financial impact'\n"
-            "    'Money view of risks' 'Қаржылық салдар' 'Тәуекелдердің ақшалай бағасы')") in text
+            "    'Money view of risks' 'Қаржылық салдар' 'Тәуекелдердің ақшалай бағасы'\n"
+            "    'Оба запуска — для сравнения' 'Both runs — for comparison' 'Екі іске қосу — салыстыру үшін' 'Запустить оба расчёта'\n"
+            "    'Ожидаемый ущерб от сценария' 'Expected damage from the scenario' 'Сценарийден күтілетін залал'\n"
+            "    'Критических и высоких: до мер' 'Critical and high: before controls' 'Күрделі және жоғары: шараларға дейін')") in text
     # The 0.9.0 marker «При отказе пострадают » was reworded by the audit of 2026-12-01: it is a stale string now.
     assert "STALE_MARKERS=('Обновите frontend' 'уровень риска высокий.' 'При отказе пострадают ')" in text
     assert "'При отказе пострадают '" not in text.split("STAGE4_MARKERS=")[1].split("STAGE5_MARKERS=")[0]
@@ -654,6 +663,11 @@ def bundle_check(bundle: str) -> subprocess.CompletedProcess:
     (GOOD_BUNDLE.replace("Money view of risks", "Risks"), 12),
     (GOOD_BUNDLE.replace("Қаржылық салдар", "Салдар"), 12),
     (GOOD_BUNDLE.replace("Тәуекелдердің ақшалай бағасы", "Тәуекел бағасы"), 12),
+    (GOOD_BUNDLE.replace("Оба запуска — для сравнения", "Оба запуска"), 12),
+    (GOOD_BUNDLE.replace("Запустить оба расчёта", "Запустить"), 12),
+    (GOOD_BUNDLE.replace("Ожидаемый ущерб от сценария", "Ущерб"), 12),
+    (GOOD_BUNDLE.replace("Критических и высоких: до мер", "Критических"), 12),
+    (GOOD_BUNDLE.replace("Екі іске қосу — салыстыру үшін", "Екі іске қосу"), 12),
     (BASE_0_6_1 + STAGE2 + STAGE4 + STAGE5 + STAGE6 + STAGE7 + STAGE8 + STAGE9 + STAGE10, 5),
     (GOOD_BUNDLE.replace("/workspace/risks", "/workspace/r"), 5),
     (GOOD_BUNDLE.replace("Затронутые активы", "Активы"), 5),
@@ -836,8 +850,7 @@ def test_dry_run_prints_the_exact_plan_and_changes_nothing(server) -> None:
     assert "0.11.1 markers Текст сервера Сервер мәтіні Не удалось войти Кіру мүмкін болмады Обязательное поле Міндетті өріс" in out
     assert ("0.12.0 markers Ущерб по бизнес-сервисам Экономика мер Штраф за нарушение RTO Loss by business service "
             "Economics of security controls Бизнес-сервистер бойынша шығын Шаралар экономикасы") in out
-    assert ("0.12.1 markers Финансовые последствия Денежная оценка рисков Составляющие ущерба Financial impact "
-            "Money view of risks Қаржылық салдар Тәуекелдердің ақшалай бағасы") in out
+    assert ("0.12.1 markers Финансовые последствия Денежная оценка рисков Составляющие ущерба Financial impact Money view of risks Қаржылық салдар Тәуекелдердің ақшалай бағасы Оба запуска — для сравнения Both runs — for comparison Екі іске қосу — салыстыру үшін Запустить оба расчёта Ожидаемый ущерб от сценария Expected damage from the scenario Сценарийден күтілетін залал Критических и высоких: до мер Critical and high: before controls Күрделі және жоғары: шараларға дейін") in out
     assert ("0.11.2 markers Төлем сервисі Data centre power failure halts most of the environment "
             "ДОД электр қоректенуінің істен шығуы контурдың көп бөлігін тоқтатады") in out
     assert "0.11.0 markers aegis.lang Қазақша English Язык интерфейса Interface language Интерфейс тілі" in out

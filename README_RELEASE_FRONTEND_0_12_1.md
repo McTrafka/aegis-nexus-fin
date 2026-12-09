@@ -70,6 +70,17 @@ the image tag `aegis-nexus-frontend:0.12.1-working` in `compose.backend.yaml`). 
     risk with the highest ALE, with a note that the sum is indicative);
   - the financial facts are readable in the AI explanation fact list (loss per event, quantiles, loss by service,
     downtime, RTO breach).
+- Workspace polish (PR #19; `components/FlushLink.tsx` and the pages of the Workspace):
+  - instant route switch: the links of the Workspace (`FlushLink`) switch the page at once, with a loading line
+    («Загрузка страницы…») instead of a frozen screen;
+  - the launch wizard preselects the model, scenario and parameters, has a sticky navigation and a new kind
+    «Оба запуска — для сравнения» (the pair without controls / with controls in one go: «Запустить оба расчёта»);
+  - the run page starts with a money-first summary («Ожидаемый ущерб от сценария», the typical and the unfavourable
+    repeat), a breadcrumb «Запуски», hides the AI explanation card when it is disabled and the empty outcome-spread tiles,
+    and shows one heading «Экономика мер»;
+  - the overview shows «Критических и высоких: до мер → после мер» and the latest run per scenario (repeated runs are
+    collapsed, with a link to all runs);
+  - the infrastructure map takes the full width and its rows wrap.
 - Table fixes: the loss components of the finance service table are stacked in one cell; the risk register fits
   1280 px without horizontal scroll (the category is under the title, the scores before / after the controls in one
   cell); the ML tables of datasets and models and the risk register use a compact table class
@@ -83,7 +94,8 @@ the image tag `aegis-nexus-frontend:0.12.1-working` in `compose.backend.yaml`). 
   error messages (PR #112), the RU / EN / KK interface and the language switch (`localStorage['aegis.lang']`, Russian by
   default). The release markers of 0.6.1–0.12.0 still hold. The rules for the dictionaries are in `docs/i18n.md`.
 - Not part of the frontend image: the demo data of the repository changed (PR #14: `examples/fin/demo_financials.json`,
-  `scripts/fin_demo_parameters.py`). Re-run the demo script after the installation (see the fourth limit above).
+  `scripts/fin_demo_parameters.py`; PR #18: the demo script also creates the risk owners and a critical risk assessment
+  DEMO-R04, `risk_story`). Re-run the demo script after the installation (see the fourth limit above).
 
 Unchanged: API image and container (`aegis-nexus-api:0.16.2-working`), the built-in backend UI
 (`/ui`), the database and migrations `0001`–`0014` (nothing is written), the OpenAPI contract
@@ -185,7 +197,7 @@ DRY RUN: backup: no database backup (the database is not written by this release
 DRY RUN: checkout: git checkout --force --detach <RELEASE_SHA>
 DRY RUN: build: docker compose -f compose.yaml -f compose.backend.yaml [-f compose.cloud.yaml] build --pull frontend -> aegis-nexus-frontend:0.12.1-working (unit tests + production build inside the image; API aegis-nexus-api:0.16.2-working kept)
 DRY RUN: deploy: docker compose -f compose.yaml -f compose.backend.yaml [-f compose.cloud.yaml] up -d --no-build --force-recreate --no-deps frontend (API and postgres containers not recreated)
-DRY RUN: runtime checks: API container, version 0.16.2-working and OpenAPI <digest> unchanged; postgres not recreated; SPA routes … -> index.html with security headers; bundle markers …; 0.6.1 markers …; 0.7.0 markers …; 0.8.0 markers …; 0.9.0 markers …; 0.10.0 markers Потенциально затрагиваемых активов Целевое RTO не рассчитывается; 0.11.0 markers aegis.lang Қазақша English Язык интерфейса Interface language Интерфейс тілі; 0.11.1 markers Текст сервера Сервер мәтіні Не удалось войти Кіру мүмкін болмады Обязательное поле Міндетті өріс; 0.11.2 markers Төлем сервисі Data centre power failure halts most of the environment ДОД электр қоректенуінің істен шығуы контурдың көп бөлігін тоқтатады; 0.12.0 markers Ущерб по бизнес-сервисам Экономика мер Штраф за нарушение RTO Loss by business service Economics of security controls Бизнес-сервистер бойынша шығын Шаралар экономикасы; 0.12.1 markers Финансовые последствия Денежная оценка рисков Составляющие ущерба Financial impact Money view of risks Қаржылық салдар Тәуекелдердің ақшалай бағасы; absent: Обновите frontend уровень риска высокий. При отказе пострадают ; API via proxy; container hardening; no aegis-ml-worker, aegis_worker NOLOGIN; migration registry unchanged
+DRY RUN: runtime checks: API container, version 0.16.2-working and OpenAPI <digest> unchanged; postgres not recreated; SPA routes … -> index.html with security headers; bundle markers …; 0.6.1 markers …; 0.7.0 markers …; 0.8.0 markers …; 0.9.0 markers …; 0.10.0 markers Потенциально затрагиваемых активов Целевое RTO не рассчитывается; 0.11.0 markers aegis.lang Қазақша English Язык интерфейса Interface language Интерфейс тілі; 0.11.1 markers Текст сервера Сервер мәтіні Не удалось войти Кіру мүмкін болмады Обязательное поле Міндетті өріс; 0.11.2 markers Төлем сервисі Data centre power failure halts most of the environment ДОД электр қоректенуінің істен шығуы контурдың көп бөлігін тоқтатады; 0.12.0 markers Ущерб по бизнес-сервисам Экономика мер Штраф за нарушение RTO Loss by business service Economics of security controls Бизнес-сервистер бойынша шығын Шаралар экономикасы; 0.12.1 markers Финансовые последствия Денежная оценка рисков Составляющие ущерба Financial impact Money view of risks Қаржылық салдар Тәуекелдердің ақшалай бағасы Оба запуска — для сравнения Both runs — for comparison Екі іске қосу — салыстыру үшін Запустить оба расчёта Ожидаемый ущерб от сценария Expected damage from the scenario Сценарийден күтілетін залал Критических и высоких: до мер Critical and high: before controls Күрделі және жоғары: шараларға дейін; absent: Обновите frontend уровень риска высокий. При отказе пострадают ; API via proxy; container hardening; no aegis-ml-worker, aegis_worker NOLOGIN; migration registry unchanged
 DRY RUN: keep: aegis-nexus-frontend:0.12.0-working is not rebuilt or retagged (the build writes aegis-nexus-frontend:0.12.1-working only; aegis-nexus-frontend:0.12.0-working -> sha256:<id>)
 DRY RUN: rollback on failure: baseline checkout, frontend image tag aegis-nexus-frontend:0.12.0-working, frontend container; API, postgres and worker untouched
 ```
@@ -243,7 +255,10 @@ tests and the production build) → recreate **frontend only** → runtime check
   «Штраф за нарушение RTO», «Loss by business service», «Economics of security controls»,
   «Бизнес-сервистер бойынша шығын» and «Шаралар экономикасы», and the 0.12.1 markers of the same dictionary: «Финансовые последствия»,
   «Денежная оценка рисков», «Составляющие ущерба», «Financial impact», «Money view of risks», «Қаржылық салдар» and
-  «Тәуекелдердің ақшалай бағасы». The stale strings «Обновите frontend», «уровень риска высокий.»
+  «Тәуекелдердің ақшалай бағасы», and, from the workspace polish (PR #19), «Оба запуска — для сравнения»,
+  «Both runs — for comparison», «Екі іске қосу — салыстыру үшін», «Запустить оба расчёта», «Ожидаемый ущерб от сценария»,
+  «Expected damage from the scenario», «Сценарийден күтілетін залал», «Критических и высоких: до мер»,
+  «Critical and high: before controls» and «Күрделі және жоғары: шараларға дейін» (`sim.ts`). The stale strings «Обновите frontend», «уровень риска высокий.»
   (hard-coded pre-fix text; the real text «уровень риска критический» is assembled from a template and
   a label) and «При отказе пострадают » (the 0.9.0 map text reworded by the audit) must be absent.
   Since 0.11.0 the Russian text lives in the dictionaries and is still in the bundle as string

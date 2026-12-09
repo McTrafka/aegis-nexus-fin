@@ -92,6 +92,7 @@ RELEASE_TREE=(frontend/Dockerfile frontend/nginx.conf frontend/package.json fron
     frontend/src/components/ComparisonEconomics.tsx frontend/src/components/RiskFinancialBlock.tsx
     frontend/src/pages/ControlsPage.tsx
     frontend/src/components/WorkspaceEconomics.tsx frontend/src/components/WorkspaceServiceFinancials.tsx frontend/src/components/RiskMoneyCard.tsx
+    frontend/src/components/FlushLink.tsx
     compose.yaml compose.backend.yaml compose.cloud.yaml README_RELEASE_FRONTEND_0_12_1.md)
 # Client routes served by the SPA (nginx try_files -> index.html); legacy addresses are
 # redirected by the application itself, so the server must answer them with index.html too.
@@ -143,9 +144,14 @@ STAGE9_MARKERS=('Ущерб по бизнес-сервисам' 'Экономи�
     'Economics of security controls' 'Бизнес-сервистер бойынша шығын' 'Шаралар экономикасы')
 # 0.12.1 markers: financial data in the Workspace panel (frontend/src/i18n/messages/fin.ts, three dictionaries): the
 # title of the financial block of the run page, the money view of risks and the loss components column in Russian,
-# the first two titles in English and Kazakh. All are string literals of the dictionaries (survive minification).
+# the first two titles in English and Kazakh; and the workspace polish (PR #19, frontend/src/i18n/messages/sim.ts): the
+# "both runs" launch kind, the expected-damage summary of the run page and the before -> after line of the overview.
+# All are string literals of the dictionaries (survive minification).
 STAGE10_MARKERS=('Финансовые последствия' 'Денежная оценка рисков' 'Составляющие ущерба' 'Financial impact'
-    'Money view of risks' 'Қаржылық салдар' 'Тәуекелдердің ақшалай бағасы')
+    'Money view of risks' 'Қаржылық салдар' 'Тәуекелдердің ақшалай бағасы'
+    'Оба запуска — для сравнения' 'Both runs — for comparison' 'Екі іске қосу — салыстыру үшін' 'Запустить оба расчёта'
+    'Ожидаемый ущерб от сценария' 'Expected damage from the scenario' 'Сценарийден күтілетін залал'
+    'Критических и высоких: до мер' 'Critical and high: before controls' 'Күрделі және жоғары: шараларға дейін')
 # Strings that must be absent: the false 0.6.0 warning and the Stage 3 next step before the wording fix.
 STALE_MARKERS=('Обновите frontend' 'уровень риска высокий.' 'При отказе пострадают ')
 # API and frontend definitions only. No compose.worker.yaml.
