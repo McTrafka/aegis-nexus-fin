@@ -310,7 +310,7 @@ describe('до и после мер', () => {
       risk(5, { status: 'closed', latest_inherent_band: 'critical', latest_residual_band: 'low' }),
       risk(6, {}),
     ];
-    expect(beforeAfterHighBands(risks)).toEqual({ before: 3, after: 1, assessed: 4 });
+    expect(beforeAfterHighBands(risks)).toEqual({ before: 3, after: 1, criticalBefore: 1, assessed: 4 });
   });
 });
 
