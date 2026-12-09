@@ -1270,6 +1270,64 @@ def test_llm_addon_failure_stops_the_new_container_and_records_nothing(installed
     assert st["containers"]["aegis-api"]["running"] is True       # the installed stack keeps running
 
 
+@pytest.mark.parametrize("fail", ["unhealthy:aegis-ollama", "warm-up"])
+def test_llm_addon_resumes_after_a_failed_health_check_or_warm_up(installed: Host, fail: str) -> None:
+    load_llm_assets(installed)
+    done = enable_llm(installed, FAKE_FAIL=fail)
+    assert done.returncode != 0
+    recorded = installed.install_state()
+    assert "llm" not in recorded and recorded["llm_image"] == OLLAMA_IMAGE      # started, not finished
+    st = installed.fake_state()
+    assert st["containers"]["aegis-ollama"]["running"] is False                  # stopped, but it still exists
+    # the API never keeps flags that point at a stopped model server: it is rolled back to the stack without the LLM
+    assert st["containers"]["aegis-api"]["running"] is True and st["containers"]["aegis-api"]["llm"] is False
+    assert ("rolling the API back to the stack without the LLM overlay" in done.output) == (fail == "warm-up")
+    assert "continued by running the same --enable-* flag again" in done.output
+    # the same flag again continues instead of refusing the stopped container as drift
+    again = enable_llm(installed)
+    assert again.returncode == 0, again.output[-3000:]
+    assert "resuming --enable-llm" in again.output and "ADD-ON COMPLETE" in again.output
+    assert installed.install_state()["llm"] == "enabled" and installed.install_state()["llm_image"] == OLLAMA_IMAGE
+    st = installed.fake_state()
+    assert st["containers"]["aegis-ollama"]["running"] is True and st["containers"]["aegis-api"]["llm"] is True
+    assert st["events"].count("llm-warm-up") == 1
+    assert (installed.project / ".env").read_text().count(f"AEGIS_OLLAMA_IMAGE={OLLAMA_IMAGE}\n") == 1
+    assert installed.run("--verify").returncode == 0
+    assert enable_llm(installed, "--verify").returncode == 0
+
+
+def test_llm_resume_refuses_a_stopped_container_of_another_image(installed: Host) -> None:
+    load_llm_assets(installed)
+    assert enable_llm(installed, FAKE_FAIL="unhealthy:aegis-ollama").returncode != 0
+    containers = installed.fake_state()["containers"]
+    containers["aegis-ollama"]["tag"] = "ollama/ollama@sha256:" + "c" * 64
+    installed.edit_state(containers=containers)
+    done = enable_llm(installed)
+    assert done.returncode != 0 and "does not run the image recorded for the LLM" in done.output
+    assert "llm" not in installed.install_state()
+    assert installed.fake_state()["containers"]["aegis-ollama"]["running"] is False
+
+
+def test_plain_rerun_after_a_failed_llm_addon_stops_and_says_how_to_continue(installed: Host) -> None:
+    load_llm_assets(installed)
+    assert enable_llm(installed, FAKE_FAIL="unhealthy:aegis-ollama").returncode != 0
+    mutating, recorded = installed.mutating_docker_calls(), installed.install_state()   # the log holds the earlier runs' calls
+    env = (installed.project / ".env").read_bytes()
+    plain = installed.run()
+    assert plain.returncode != 0 and "preflight failed; nothing was changed" in plain.output
+    assert re.search(r"FAIL: add-on: an earlier --enable-llm did not finish", plain.output), plain.output[-3000:]
+    assert "run the installer again with --enable-llm" in plain.output and "README_DEPLOY_CLOUD_DEMO.md section 11" in plain.output
+    assert installed.mutating_docker_calls() == mutating and installed.install_state() == recorded
+    assert (installed.project / ".env").read_bytes() == env
+    assert installed.fake_state()["containers"]["aegis-ollama"]["running"] is False
+    # --verify reports it too, and another add-on does not step over it
+    verify = installed.run("--verify")
+    assert verify.returncode == 1 and "hint: an earlier --enable-llm did not finish" in verify.output
+    other = enable_worker(installed)
+    assert other.returncode != 0 and "an earlier --enable-llm did not finish" in other.output
+    assert "worker" not in installed.install_state()
+
+
 @pytest.mark.parametrize(("fail", "failed"), [
     ("egress", "LLM: no egress from aegis-internal"),
     ("network-open", "LLM: aegis-internal is an internal network"),
@@ -1515,6 +1573,32 @@ def test_training_addon_failure_keeps_it_unrecorded(installed: Host) -> None:
     done = installed.run("--enable-training", FAKE_FAIL="training-switch")
     assert done.returncode != 0 and "did not enable the database switch" in done.output
     assert "training" not in installed.install_state()
+
+
+def test_training_addon_resumes_after_a_failed_health_wait(installed: Host) -> None:
+    assert enable_worker(installed).returncode == 0
+    done = installed.run("--enable-training", FAKE_FAIL="unhealthy:aegis-ml-worker")
+    assert done.returncode != 0 and "aegis-ml-worker is not healthy" in done.output
+    recorded = installed.install_state()
+    assert "training" not in recorded and "training_started" in recorded
+    assert "AEGIS_ML_EXTERNAL_TRAINING_ENABLED=true" in (installed.project / ".env").read_text().splitlines()
+    assert installed.fake_state()["training_switch"] is True                    # the half-done state a plain run would call drift
+    # a plain re-run stops with a message that names the way on
+    plain = installed.run()
+    assert plain.returncode != 0 and "preflight failed; nothing was changed" in plain.output
+    assert re.search(r"FAIL: add-on: an earlier --enable-training did not finish", plain.output), plain.output[-3000:]
+    assert "run the installer again with --enable-training" in plain.output and "README_DEPLOY_CLOUD_DEMO.md section 12" in plain.output
+    assert "training" not in installed.install_state()
+    # the same flag again continues
+    again = installed.run("--enable-training")
+    assert again.returncode == 0, again.output[-3000:]
+    assert "resuming --enable-training" in again.output and "ADD-ON COMPLETE" in again.output
+    assert installed.install_state()["training"] == "enabled"
+    st = installed.fake_state()
+    assert st["events"].count("training-switch-on") == 1                        # the database switch is not set twice
+    assert st["containers"]["aegis-api"]["training_flag"] == "true" and st["containers"]["aegis-ml-worker"]["training_flag"] == "true"
+    assert st["containers"]["aegis-ml-worker"]["health"] == "healthy"
+    assert installed.run("--verify").returncode == 0
 
 
 def test_worker_addons_do_not_combine_with_certificate_or_ssh_steps(installed: Host) -> None:
