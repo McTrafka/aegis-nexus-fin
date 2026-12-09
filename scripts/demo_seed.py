@@ -247,7 +247,7 @@ def validate_data(data: dict) -> None:
             problems += action_problems(risk)
         if data["demo_runs"]["monte_carlo_parameter_set_name"] not in param_sets:
             problems.append("demo_runs.monte_carlo_parameter_set_name: нет такого набора параметров")
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, AttributeError) as exc:
         raise SeedError(f"неожиданный формат файла данных: {exc!r}") from exc
     if problems:
         raise SeedError("файл данных: " + "; ".join(problems))
