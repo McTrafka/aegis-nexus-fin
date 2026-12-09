@@ -274,6 +274,10 @@ function Outcome({ canResult, result, normalized, trace, steps, scenarioName, cs
   }
   const namedResult = withComponentNames(normalized, components.data?.items);
   const summary = outcomeSummary(namedResult, run, { scenario: scenarioName, controlSet: csName }, fmt, extractFinancial(result.data));
+  // в рабочей панели показываются только показатели, которые прислал сервер; пустые плитки «нет данных» выглядят как поломка
+  const mcRows = isMonteCarlo(namedResult, run.mode) && !isDeterministic(namedResult, run.mode)
+    ? monteCarloShape(namedResult, fmt, (v) => formatPercent(v, 1, true)).filter((r) => r.hasData)
+    : [];
   const metrics = availableMetrics(namedResult);
   const states = componentStates(namedResult);
   const affected = states.affected;
@@ -303,11 +307,11 @@ function Outcome({ canResult, result, normalized, trace, steps, scenarioName, cs
         </div>
       )}
 
-      {isMonteCarlo(namedResult, run.mode) && !isDeterministic(namedResult, run.mode) && (
+      {mcRows.length > 0 && (
         <Card title={t('sim.srSpread')}>
           <div className="stats-grid" aria-label={t('sim.srSpread')} data-testid="mc-shape">
-            {monteCarloShape(namedResult, fmt, (v) => formatPercent(v, 1, true)).map((row) => (
-              <Stat key={row.key} label={row.label} value={row.text} hint={row.hint} tone={row.hasData ? undefined : 'warn'} />
+            {mcRows.map((row) => (
+              <Stat key={row.key} label={row.label} value={row.text} hint={row.hint} />
             ))}
           </div>
           <p className="small muted">{t('sim.srSpreadNote')}</p>

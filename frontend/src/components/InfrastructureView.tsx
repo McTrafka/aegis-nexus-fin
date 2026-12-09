@@ -117,12 +117,11 @@ function TopologySvg({
       </defs>
       {layout.edges.map((e) => {
         const on = selected !== null && (e.from === selected || hl.has(e.from)) && hl.has(e.to);
-        const my = (e.y1 + e.y2) / 2;
         return (
           <path
             key={e.id}
             className={`topo-edge ${on ? 'topo-edge--hl' : ''}`}
-            d={`M${e.x1},${e.y1} C${e.x1},${my} ${e.x2},${my} ${e.x2},${e.y2}`}
+            d={e.d}
             markerEnd={`url(#${marker})`}
           />
         );

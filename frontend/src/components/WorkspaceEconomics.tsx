@@ -65,7 +65,7 @@ export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselin
       ) : base.isLoading || (hasExtra && econ.isLoading && !econ.data) ? (
         <Spinner inline label={t('sim.srComparing')} />
       ) : failed ? null : (
-        <ComparisonEconomics financial={financial} />
+        <ComparisonEconomics financial={financial} title={null} />
       )}
     </div>
   );

@@ -25,7 +25,7 @@ export interface TopoNode extends TopoNodeIn {
 
 export interface TopoLayout {
   nodes: TopoNode[];
-  edges: Array<TopoEdgeIn & { x1: number; y1: number; x2: number; y2: number }>;
+  edges: Array<TopoEdgeIn & { x1: number; y1: number; x2: number; y2: number; d: string }>;
   width: number;
   height: number;
   hasCycle: boolean;
@@ -93,11 +93,53 @@ export function layoutTopology(nodesIn: TopoNodeIn[], edgesIn: TopoEdgeIn[], opt
   const height = PAD * 2 + (lines.length ? rowY[lines.length - 1] - PAD + NODE_H : 0);
 
   const pos = new Map<string, TopoNode>();
+  // слой, перенесённый на несколько строк: колонки выровнены (общий x0), чтобы между ними были сквозные просветы
+  const wrappedLayer = (li: number) => rows[li].length > cap;
+  const info = new Map<string, { layer: number; col: number; first: boolean; last: boolean; x0: number }>();
+  const layerFirstY = new Map<number, number>();
+  const layerLastY = new Map<number, number>();
   lines.forEach((l, li) => {
-    const rowW = l.nodes.length * NODE_W + (l.nodes.length - 1) * GAP_X;
-    const x0 = (width - rowW) / 2;
-    l.nodes.forEach((n, i) => pos.set(n.id, { ...n, layer: l.layer, x: x0 + i * (NODE_W + GAP_X), y: rowY[li] }));
+    if (!layerFirstY.has(l.layer)) layerFirstY.set(l.layer, rowY[li]);
+    layerLastY.set(l.layer, rowY[li]);
   });
+  lines.forEach((l, li) => {
+    const slots = wrappedLayer(l.layer) ? cap : l.nodes.length;
+    const rowW = slots * NODE_W + (slots - 1) * GAP_X;
+    const x0 = (width - rowW) / 2;
+    l.nodes.forEach((n, i) => {
+      pos.set(n.id, { ...n, layer: l.layer, x: x0 + i * (NODE_W + GAP_X), y: rowY[li] });
+      info.set(n.id, { layer: l.layer, col: i, first: !l.cont, last: rowY[li] === layerLastY.get(l.layer), x0 });
+    });
+  });
+  const gutter = (id: string) => info.get(id)!.x0 + info.get(id)!.col * (NODE_W + GAP_X) - GAP_X / 2;
+
+  /** Путь ребра вниз: из нижней строки слоя-источника и в верхнюю строку слоя-приёмника идёт по просветам между колонками, не под плашками. */
+  const downPath = (a: TopoNode, b: TopoNode, x1: number, y1: number, x2: number, y2: number): string => {
+    const ia = info.get(a.id)!;
+    const ib = info.get(b.id)!;
+    let d = `M${x1},${y1}`;
+    let px = x1;
+    let py = y1;
+    if (!ia.last) {
+      const gx = gutter(a.id);
+      const ym = y1 + GAP_Y_CONT / 2;
+      py = layerLastY.get(ia.layer)! + NODE_H + GAP_Y / 2;
+      d += ` L${x1},${ym} L${gx},${ym} L${gx},${py}`;
+      px = gx;
+    }
+    let qx = x2;
+    let qy = y2;
+    let tail = '';
+    if (!ib.first) {
+      const gx = gutter(b.id);
+      const ym = y2 - GAP_Y_CONT / 2;
+      qx = gx;
+      qy = layerFirstY.get(ib.layer)! - GAP_Y / 2;
+      tail = ` L${gx},${ym} L${x2},${ym} L${x2},${y2}`;
+    }
+    const my = (py + qy) / 2;
+    return `${d} C${px},${my} ${qx},${my} ${qx},${qy}${tail}`;
+  };
 
   return {
     nodes: [...pos.values()],
@@ -105,13 +147,12 @@ export function layoutTopology(nodesIn: TopoNodeIn[], edgesIn: TopoEdgeIn[], opt
       const a = pos.get(e.from)!;
       const b = pos.get(e.to)!;
       const down = b.y > a.y;
-      return {
-        ...e,
-        x1: a.x + NODE_W / 2,
-        y1: down ? a.y + NODE_H : a.y,
-        x2: b.x + NODE_W / 2,
-        y2: down ? b.y : b.y + NODE_H,
-      };
+      const x1 = a.x + NODE_W / 2;
+      const y1 = down ? a.y + NODE_H : a.y;
+      const x2 = b.x + NODE_W / 2;
+      const y2 = down ? b.y : b.y + NODE_H;
+      const my = (y1 + y2) / 2;
+      return { ...e, x1, y1, x2, y2, d: down ? downPath(a, b, x1, y1, x2, y2) : `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}` };
     }),
     width: Math.max(width, 320),
     height: Math.max(height, NODE_H + PAD * 2),

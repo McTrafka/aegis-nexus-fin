@@ -225,7 +225,10 @@ function LaunchWizard() {
   const csOptions = controlSetsFor(scenario, catalog.controlSets);
   const limit = iterationLimit(parameterSet);
 
-  const update = (patch: Partial<LaunchDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const update = (patch: Partial<LaunchDraft>) => {
+    setPairPartial(false);
+    setDraft((d) => ({ ...d, ...patch }));
+  };
   const chooseModel = (m: ModelRead) => {
     if (m.id === draft.modelId) return;
     const sc = scenariosFor(m.id, catalog.scenarios, catalog.models);
@@ -270,11 +273,15 @@ function LaunchWizard() {
     if (!ref.current || ref.current.fp !== fp) ref.current = { fp, key: newIdempotencyKey() };
     return create.mutateAsync({ body: b, idempotencyKey: ref.current.key });
   };
+  const pairBusy = useRef(false);
   const launchPair = async () => {
     if (!pairBody) {
       setTouched(true);
       return;
     }
+    // защита от второго нажатия в промежутке между двумя запросами
+    if (pairBusy.current) return;
+    pairBusy.current = true;
     setPairPartial(false);
     try {
       const fpB = bodyFingerprint(pairBody.baseline);
@@ -300,6 +307,8 @@ function LaunchWizard() {
       navigate(workspaceUrl.run(treatedRun.run_id));
     } catch (e) {
       if (isApiError(e) && e.code === 'idempotency.conflict') idemBase.current = null;
+    } finally {
+      pairBusy.current = false;
     }
   };
   const launch = async () => {

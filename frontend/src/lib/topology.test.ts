@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directLinks, impactedBy, layoutTopology, NODE_H } from './topology';
+import { directLinks, impactedBy, layoutTopology, NODE_H, NODE_W } from './topology';
 
 const n = (id: string, critical = false) => ({ id, label: id, sub: 't', critical });
 
@@ -51,6 +51,33 @@ describe('перенос слоя на несколько строк (maxPerRow)
     const l = layoutTopology(nodes, [{ id: '1', from: 'a', to: 'e' }], { maxPerRow: 2 });
     expect(l.edges).toHaveLength(1);
     expect(l.nodes.find((x) => x.id === 'e')!.y).toBeGreaterThan(l.nodes.find((x) => x.id === 'a')!.y);
+  });
+});
+
+describe('рёбра при переносе слоёв', () => {
+  it('ни один прямой отрезок ребра не проходит под плашками', () => {
+    const ids = Array.from({ length: 14 }, (_, i) => `p${i}`);
+    const nodes = [...ids.map((id) => n(id)), ...Array.from({ length: 10 }, (_, i) => n(`c${i}`))];
+    const edges = [
+      { id: 'e1', from: 'p0', to: 'c0' }, { id: 'e2', from: 'p1', to: 'c9' }, { id: 'e3', from: 'p2', to: 'c5' },
+      { id: 'e4', from: 'p13', to: 'c8' }, { id: 'e5', from: 'p12', to: 'c1' }, { id: 'e6', from: 'p0', to: 'c8' },
+    ];
+    const l = layoutTopology(nodes, edges, { maxPerRow: 5 });
+    for (const e of l.edges) {
+      const m = e.d.match(/[ML][\d.-]+,[\d.-]+/g)!.map((t) => t.slice(1).split(',').map(Number));
+      for (let i = 1; i < m.length; i++) {
+        // только отрезки L (прямые): между M/L и L; кривую C пропускаем
+        const seg = e.d.indexOf(`L${m[i][0]},${m[i][1]}`);
+        if (seg < 0) continue;
+        const [x1, y1] = m[i - 1];
+        const [x2, y2] = m[i];
+        for (const node of l.nodes) {
+          const hit = Math.max(Math.min(x1, x2), node.x) < Math.min(Math.max(x1, x2), node.x + NODE_W) && Math.max(Math.min(y1, y2), node.y) < Math.min(Math.max(y1, y2), node.y + NODE_H);
+          // начало/конец ребра касаются своих плашек по границе — это не пересечение
+          expect(hit, `${e.id} через ${node.id}`).toBe(false);
+        }
+      }
+    }
   });
 });
 

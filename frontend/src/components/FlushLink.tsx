@@ -9,23 +9,25 @@
 import type { MouseEvent } from 'react';
 import { Link, NavLink, useNavigate, type LinkProps, type NavLinkProps } from 'react-router';
 
-function useFlushClick(to: LinkProps['to'], onClick: LinkProps['onClick'], target?: string, reloadDocument?: boolean) {
+type FlushProps = Pick<LinkProps, 'to' | 'onClick' | 'target' | 'reloadDocument' | 'replace' | 'state' | 'relative' | 'preventScrollReset' | 'viewTransition'>;
+
+function useFlushClick({ to, onClick, target, reloadDocument, replace, state, relative, preventScrollReset, viewTransition }: FlushProps) {
   const navigate = useNavigate();
   return (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if ((target && target !== '_self') || reloadDocument) return;
     e.preventDefault();
-    navigate(to, { flushSync: true });
+    navigate(to, { flushSync: true, replace, state, relative, preventScrollReset, viewTransition });
   };
 }
 
-export function FlushLink({ to, onClick, target, reloadDocument, ...rest }: LinkProps) {
-  const click = useFlushClick(to, onClick, target, reloadDocument);
-  return <Link to={to} onClick={click} target={target} reloadDocument={reloadDocument} {...rest} />;
+export function FlushLink(props: LinkProps) {
+  const click = useFlushClick(props);
+  return <Link {...props} onClick={click} />;
 }
 
-export function FlushNavLink({ to, onClick, target, reloadDocument, ...rest }: NavLinkProps) {
-  const click = useFlushClick(to, onClick, target, reloadDocument);
-  return <NavLink to={to} onClick={click} target={target} reloadDocument={reloadDocument} {...rest} />;
+export function FlushNavLink(props: NavLinkProps) {
+  const click = useFlushClick(props);
+  return <NavLink {...props} onClick={click} />;
 }

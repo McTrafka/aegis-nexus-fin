@@ -139,7 +139,7 @@ const result = (impact: number, includeRecovering = false) => ({
   business_services: [{ id: 'pay', name: 'Платежи', availability: 0.991, impact: impact / 2 }, { id: 'cards', name: 'Карты', availability: 0.997, impact: impact / 3 }],
   samples: Array.from({ length: 200 }, (_, i) => impact - 20 + ((i * 7) % 40)),
   trace_event_count: 321,
-  warnings: ['synthetic warning'],
+  warnings: ['1 control effect(s) matched no scenario parameter'],
   checksum: 'sha256:' + 'f'.repeat(64),
   synthetic: true,
 });

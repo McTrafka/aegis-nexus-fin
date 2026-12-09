@@ -85,6 +85,9 @@ test('4. Результат: карточка AI скрыта, если выкл
   await expect(pg.getByRole('navigation', { name: 'Расположение' }).getByRole('listitem')).toHaveText(['Рабочая панель', 'Запуски', `Запуск ${T.slice(0, 8)}`]);
   const first = pg.locator('.summary-list li').first();
   await expect(first).toContainText('₸');
+  await expect(pg.getByRole('heading', { name: 'Экономика мер' })).toHaveCount(1);
+  await expect(pg.getByText('нет данных')).toHaveCount(0);
+  await expect(pg.getByText('synthetic warning')).toHaveCount(0);
   await pg.screenshot({ path: `${DIR}/polish-run-1440.png`, fullPage: true });
   // в консоли карточка остаётся (с пояснением)
   await pg.goto(`/console/simulation/runs/${B}`);
