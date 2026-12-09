@@ -892,7 +892,7 @@ step_checkout() {
     section "CHECKOUT"
     if [[ "$INSTALL_KIND" == fresh ]]; then
         install -d -m 0755 "$(dirname "$PROJECT_DIR")"
-        # The release tree is public source that the non-root container users (nginx, uid 10001) must be able
+        # The release tree is public source that the non-root container users (nginx uid 101, API uid 10001) must be able
         # to read after COPY: it is created under umask 022 (files 0644, directories 0755). Everything
         # else (secrets, .env, state, logs) keeps the global umask 077 and explicit modes.
         ( umask 022; git clone --quiet --no-checkout "$REPO_URL" "$PROJECT_DIR" ) || fail "git clone failed"
