@@ -11,6 +11,9 @@
   4. меры защиты и набор мер (создание и публикация);
   5. риски DEMO-R01…R04: исходный запуск Монте-Карло без мер, риск, начальная оценка, одно действие по ответу.
 
+Режим --export --output FILE (только GET) выгружает демо-объекты работающего стенда (aegis-fin) в файл
+данных того же формата, чтобы заменить им реконструкцию; --force разрешает перезапись.
+
 Все шаги выполняет один пользователь с ролью Admin (в контракте 0.23.0 публикация не требует второго
 пользователя: правила «четырёх глаз» нет). Только синтетические данные, секретов в репозитории нет.
 
@@ -27,6 +30,7 @@
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
 from hashlib import sha256
 from http.cookies import SimpleCookie
 import json
@@ -195,8 +199,9 @@ def validate_data(data: dict) -> None:
         param_sets = {p["name"] for p in data["parameter_sets"]}
         problems = []
         for scenario in data["scenarios"]:
-            problems += [f"сценарий «{scenario['name']}»: нет компонента {s['component']}"
-                         for s in scenario["seeds"] if s["component"] not in components]
+            used = [s["component"] for s in scenario["seeds"]] + [r["component"] for r in scenario.get("recoveries", [])]
+            used += [c for e in scenario.get("common_cause_events", []) for c in e["target_components"]]
+            problems += [f"сценарий «{scenario['name']}»: нет компонента {c}" for c in used if c not in components]
         for control_set in data["control_sets"]:
             for effect in control_set["effects"]:
                 if effect["component"] not in components:
@@ -294,7 +299,15 @@ def step_scenarios(client: Client, data: dict, model_id: str | None, components:
                     "seeds": [{"component_id": components[s["component"]], "initial_state": s["initial_state"],
                                "start_step": s.get("start_step", 0),
                                "initial_failure_probability": s.get("initial_failure_probability")}
-                              for s in scenario["seeds"]]}
+                              for s in scenario["seeds"]],
+                    "recoveries": [{"component_id": components[r["component"]],
+                                    "recovery_start_delay_steps": r["recovery_start_delay_steps"],
+                                    "recovery_time_steps": r["recovery_time_steps"]}
+                                   for r in scenario.get("recoveries", [])],
+                    "common_cause_events": [{**{k: e[k] for k in ("external_key", "name", "start_step",
+                                                                  "conditional_probability", "shock_strength")},
+                                             "target_component_ids": [components[c] for c in e["target_components"]]}
+                                            for e in scenario.get("common_cause_events", [])]}
             version, headers = client.send("POST", "/api/v1/scenarios", body, ok=(201,), full=True)
             etag = etag_of(headers)
         client.send("POST", f"/api/v1/scenarios/{version['scenario_id']}/versions/{version['version_id']}/publish",
@@ -320,6 +333,8 @@ def step_parameter_sets(client: Client, data: dict, model_id: str | None, tally:
         if created is None:
             body = {"model_id": model_id, "name": item["name"], "mode": item["mode"], "max_steps": item["max_steps"],
                     "step_duration_minutes": item["step_duration_minutes"]}
+            if item.get("parameters"):
+                body["parameters"] = item["parameters"]
             if item.get("monte_carlo_iterations") is not None:
                 body["monte_carlo_iterations"] = item["monte_carlo_iterations"]
             created, headers = client.send("POST", "/api/v1/parameter-sets", body, ok=(201,), full=True)
@@ -437,6 +452,200 @@ def step_risks(client: Client, data: dict, model_id: str | None, components: dic
             client.send("POST", f"/api/v1/risks/{risk['id']}/actions", item["action"], ok=(201,))
 
 
+# ---------------------------------------------------------------------------------------- export (только GET)
+
+
+def norm(value):
+    """Десятичная строка API без хвостовых нулей («0.3000» -> «0.3»); None остаётся None."""
+    if value is None:
+        return None
+    return format(Decimal(str(value)).normalize(), "f")
+
+
+def num(value):
+    """Число для JSON: целое, если без дробной части."""
+    if value is None:
+        return None
+    d = Decimal(str(value))
+    return int(d) if d == d.to_integral_value() else float(d)
+
+
+def slug(text: str) -> str:
+    return "".join(ch if ch.isalnum() else "-" for ch in text.lower()).strip("-")[:64] or "control"
+
+
+def export_data(client: Client, current: dict) -> dict:
+    """Читает демо-объекты стенда по именам/кодам из текущего файла данных и собирает файл в формате seed.
+    Только GET. Группы резервирования и их связи с сервисами API не отдаёт — берутся из текущего файла."""
+    infra = current["infrastructure"]
+    name = infra["model"]["name"]
+    model = pick(client.get_all("/api/v1/models"), name)
+    if model is None or model["status"] != "published":
+        raise SeedError(f"опубликованная модель «{name}» не найдена")
+    mid = model["id"]
+    model = client.get(f"/api/v1/models/{mid}")
+    comps = client.get_all(f"/api/v1/models/{mid}/components")
+    key_of = {c["id"]: c["external_key"] for c in comps}
+    group_of = {(s["service_id"], s["component_id"]): s.get("redundancy_group_id")
+                for s in infra.get("service_components", [])}
+    services = client.get_all(f"/api/v1/models/{mid}/business-services")
+    provenance = []
+    for c in comps:
+        for p in client.get(f"/api/v1/models/{mid}/components/{c['id']}/provenance")["items"]:
+            provenance.append({"entity_type": "component", "entity_key": c["external_key"],
+                               "field_name": p.get("field_name"), "source_type": p["source_type"],
+                               "source_ref": p.get("source_ref"), "observed_at": p["observed_at"],
+                               "confidence": num(p["confidence"]), "verified_by_role": p.get("verified_by_role"),
+                               "verification_status": p["verification_status"], "note": p.get("note")})
+    new_infra = {
+        "schema_version": "1.0",
+        "model": {"name": model["name"], "description": model["description"]},
+        "business_services": [{"external_key": s["external_key"], "name": s["name"], "criticality": s["criticality"],
+                               "rto_target_minutes": s["rto_target_minutes"],
+                               "rpo_target_minutes": s["rpo_target_minutes"]} for s in services],
+        "components": [{"external_key": c["external_key"], "name": c["name"], "component_type": c["component_type"],
+                        "criticality": c["criticality"], "capacity": num(c["capacity"])} for c in comps],
+        "dependencies": [{"provider_id": key_of[d["provider_id"]], "dependent_id": key_of[d["dependent_id"]],
+                          "dependency_type": d["dependency_type"], "weight": num(d["weight"]),
+                          "propagation_probability": num(d["propagation_probability"]),
+                          "delay_steps": d["delay_steps"]}
+                         for d in client.get_all(f"/api/v1/models/{mid}/dependencies")],
+        "service_components": [{"service_id": s["external_key"], "component_id": key_of[link["component_id"]],
+                                "mandatory": link["mandatory"], "weight": num(link["weight"]),
+                                "redundancy_group_id": group_of.get((s["external_key"], key_of[link["component_id"]]))}
+                               for s in services for link in s["components"]],
+        "redundancy_groups": infra.get("redundancy_groups", []),
+        "provenance": provenance,
+    }
+
+    scenario_items = [s for s in client.get_all("/api/v1/scenarios") if s["model_id"] == mid]
+    scenario_name = {s["version_id"]: s["name"] for s in scenario_items}
+    scenarios = []
+    for item in current["scenarios"]:
+        found = pick(scenario_items, item["name"])
+        if found is None or found["status"] != "published":
+            raise SeedError(f"опубликованный сценарий «{item['name']}» не найден")
+        d = client.get(f"/api/v1/scenarios/{found['scenario_id']}/versions/{found['version_id']}")
+        scenarios.append({
+            "name": d["name"], "description": d["description"],
+            "seeds": [{"component": key_of[s["component_id"]], "initial_state": s["initial_state"],
+                       "start_step": s["start_step"],
+                       "initial_failure_probability": norm(s["initial_failure_probability"])} for s in d["seeds"]],
+            "recoveries": [{"component": key_of[r["component_id"]],
+                            "recovery_start_delay_steps": r["recovery_start_delay_steps"],
+                            "recovery_time_steps": r["recovery_time_steps"]} for r in d["recoveries"]],
+            "common_cause_events": [{"external_key": e["external_key"], "name": e["name"],
+                                     "start_step": e["start_step"],
+                                     "conditional_probability": norm(e["conditional_probability"]),
+                                     "shock_strength": norm(e["shock_strength"]),
+                                     "target_components": [key_of[c] for c in e["target_component_ids"]]}
+                                    for e in d["common_cause_events"]]})
+
+    param_items = [p for p in client.get_all("/api/v1/parameter-sets") if p["model_id"] == mid]
+    param_sets = []
+    for item in current["parameter_sets"]:
+        found = pick(param_items, item["name"])
+        if found is None or found["status"] != "published":
+            raise SeedError(f"опубликованный набор параметров «{item['name']}» не найден")
+        entry = {"name": found["name"], "mode": found["mode"], "max_steps": found["max_steps"],
+                 "step_duration_minutes": norm(found["step_duration_minutes"]),
+                 "monte_carlo_iterations": found.get("monte_carlo_iterations")}
+        if found.get("parameters"):
+            entry["parameters"] = found["parameters"]
+        param_sets.append(entry)
+
+    controls_by_id = {c["id"]: c for c in client.get_all("/api/v1/protective-controls")}
+    control_sets, controls, used = [], [], {}
+    set_items = [s for s in client.get_all("/api/v1/control-sets") if s["model_id"] == mid]
+    for item in current["control_sets"]:
+        found = pick(set_items, item["name"])
+        if found is None or found["status"] != "published":
+            raise SeedError(f"опубликованный набор мер «{item['name']}» не найден")
+        effects = []
+        for e in client.get(f"/api/v1/control-sets/{found['id']}/effects")["items"]:
+            if e["target_type"] != "component":
+                raise SeedError(f"набор мер «{item['name']}»: цель {e['target_type']} формат файла не поддерживает")
+            control = controls_by_id.get(e["protective_control_id"])
+            if control is None:
+                raise SeedError(f"набор мер «{item['name']}»: мера не опубликована или не найдена")
+            if control["id"] not in used:
+                old = next((c for c in current["protective_controls"] if c["name"] == control["name"]), None)
+                used[control["id"]] = old["key"] if old else slug(control["name"])
+                controls.append({"key": used[control["id"]], "name": control["name"],
+                                 "control_type": control["control_type"], "description": control.get("description")})
+            effects.append({"control": used[control["id"]], "component": key_of[e["target_id"]],
+                            "parameter_name": e["parameter_name"], "multiplier": norm(e["multiplier"])})
+        control_sets.append({"name": found["name"], "effects": effects})
+
+    by_code = {r["code"]: r for r in client.get_all("/api/v1/risks")}
+    risks = []
+    for item in current["risks"]:
+        r = by_code.get(item["code"])
+        if r is None:
+            raise SeedError(f"риск {item['code']} не найден")
+        run = client.get(f"/api/v1/simulation-runs/{r['source_run_id']}") if r.get("source_run_id") else None
+        scenario = scenario_name.get(run["scenario_version_id"]) if run else None
+        if scenario is None:
+            raise SeedError(f"риск {item['code']}: сценарий исходного запуска не определён")
+        history = client.get(f"/api/v1/risks/{r['id']}/assessments")["items"]  # новые первыми
+        actions = client.get(f"/api/v1/risks/{r['id']}/actions")["items"]
+        if not history or not actions:
+            raise SeedError(f"риск {item['code']}: нет оценки или действия")
+        a, first = history[-1], min(actions, key=lambda x: x["created_at"])
+        if len(history) > 1 or len(actions) > 1:
+            print(f"  предупреждение: у {item['code']} оценок {len(history)}, действий {len(actions)}; "
+                  "в файл попадают самые ранние (начальное состояние)")
+        risks.append({
+            "code": r["code"], "title": r["title"], "category": r["category"], "scenario": scenario,
+            "description": r["description"], "assets": [key_of[x] for x in r["asset_ids"]],
+            "assessment": {"likelihood": a["likelihood"], "impact": a["impact"],
+                           "residual_likelihood": a["residual_likelihood"], "residual_impact": a["residual_impact"],
+                           "rationale": a["rationale"]},
+            "action": {"action_type": first["action_type"], "title": first["title"],
+                       "description": first["description"]}})
+    note = current.get("_note", "")
+    return {"_note": note if "СИНТЕТИЧЕСК" in note else
+            "СИНТЕТИЧЕСКИЕ данные демо-стенда AEGIS NEXUS. Не описывают реальную организацию.",
+            "_exported": "Выгружено командой demo_seed.py --export (только чтение). Группы резервирования API "
+                         "не отдаёт: они перенесены из предыдущего файла.",
+            "infrastructure": new_infra, "scenarios": scenarios, "parameter_sets": param_sets,
+            "protective_controls": controls, "control_sets": control_sets,
+            "demo_runs": current["demo_runs"], "risks": risks}
+
+
+def summarize(data: dict) -> dict[str, int]:
+    infra = data["infrastructure"]
+    return {"компонентов": len(infra["components"]), "связей": len(infra["dependencies"]),
+            "сервисов": len(infra["business_services"]), "связей сервис-компонент": len(infra["service_components"]),
+            "групп резервирования": len(infra["redundancy_groups"]), "сценариев": len(data["scenarios"]),
+            "рисков": len(data["risks"])}
+
+
+def dependency_set(data: dict) -> set:
+    return {(d["provider_id"], d["dependent_id"], d["dependency_type"], str(num(d["weight"])),
+             str(num(d["propagation_probability"])), d["delay_steps"]) for d in data["infrastructure"]["dependencies"]}
+
+
+def print_diff(old: dict, new: dict) -> None:
+    before, after = summarize(old), summarize(new)
+    print("Сравнение с текущим файлом данных (было -> стало):")
+    for key in after:
+        print(f"  {key}: {before[key]} -> {after[key]}" + ("" if before[key] == after[key] else "  (изменилось)"))
+    gone, added = dependency_set(old) - dependency_set(new), dependency_set(new) - dependency_set(old)
+    print(f"  связи (с весами и задержками): убрано {len(gone)}, добавлено {len(added)}")
+
+
+def run_export(client: Client, current: dict, output: Path, force: bool) -> int:
+    if output.exists() and not force:
+        raise SeedError(f"{output} уже существует: укажите другой --output или --force")
+    exported = export_data(client, current)
+    print_diff(current, exported)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(exported, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Записано: {output}")
+    return 0
+
+
 # ---------------------------------------------------------------------------------------- main
 
 
@@ -500,6 +709,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--credentials-file", default=None, help="файл KEY=VALUE с AEGIS_USERNAME/AEGIS_PASSWORD (0600)")
     parser.add_argument("--data", default=str(DEFAULT_DATA))
     parser.add_argument("--dry-run", action="store_true", help="только прочитать и напечатать план")
+    parser.add_argument("--export", action="store_true",
+                        help="только чтение: выгрузить демо-объекты стенда в файл данных (--output)")
+    parser.add_argument("--output", default=None, help="куда записать выгрузку (с --export)")
+    parser.add_argument("--force", action="store_true", help="разрешить перезапись --output")
     parser.add_argument("--ca-file", default=None, help="файл CA для https со своим центром сертификации")
     parser.add_argument("--run-timeout", type=float, default=1800, help="ожидание одного запуска, секунд")
     parser.add_argument("--insecure-http", action="store_true", help=argparse.SUPPRESS)
@@ -515,8 +728,12 @@ def main(argv: list[str] | None = None) -> int:
             data = json.loads(Path(args.data).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise SeedError(f"не удалось прочитать {args.data}: {exc}") from exc
+        if args.export and not args.output:
+            raise SeedError("--export требует --output")
         client = Client(args.base_url, args.ca_file, args.insecure_http)
         client.login(username, password)
+        if args.export:
+            return run_export(client, data, Path(args.output), args.force)
         return run(client, data, args.dry_run, timeout=args.run_timeout, poll=args.poll_interval,
                    suffix=args.run_key_suffix)
     except SeedError as exc:

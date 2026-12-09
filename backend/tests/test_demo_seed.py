@@ -133,6 +133,8 @@ class State:
         self.runs: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.risks: dict[str, dict] = {}
+        self.risk_assessments: dict[str, list[dict]] = {}
+        self.risk_actions: dict[str, list[dict]] = {}
         self.assessments: list[tuple[str, dict]] = []
         self.actions: list[tuple[str, dict]] = []
         self.fail_once: str | None = None  # подстрока пути, на которой один раз ответить 500
@@ -205,7 +207,7 @@ def make_server(state: State):
                 envelope = state.uploads["imp1"]
                 model_id = f"m{len(state.models) + 1}"
                 state.models[model_id] = {"id": model_id, "name": envelope["model"]["name"], "version_no": 1,
-                                          "status": "draft"}
+                                          "status": "draft", "description": envelope["model"]["description"]}
                 state.components[model_id] = [{"id": f"c-{c['external_key']}", **c} for c in envelope["components"]]
                 return self.send(201, {"import_id": "imp1", "model_id": model_id, "model_status": "draft",
                                        "model_url": f"/api/v1/models/{model_id}"})
@@ -224,7 +226,10 @@ def make_server(state: State):
             if self.path == "/api/v1/scenarios":
                 n = len(state.scenarios) + 1
                 version = {"scenario_id": f"sc{n}", "version_id": f"sv{n}", "model_id": body["model_id"],
-                           "name": body["name"], "version_no": 1, "status": "draft", "seeds": body["seeds"]}
+                           "name": body["name"], "version_no": 1, "status": "draft",
+                           "description": body.get("description"), "seeds": body["seeds"],
+                           "recoveries": body.get("recoveries", []),
+                           "common_cause_events": body.get("common_cause_events", [])}
                 state.scenarios.append(version)
                 return self.send(201, version, headers=[("ETag", f'"s{n}"')])
             if m := re.fullmatch(r"/api/v1/scenarios/(sc\d+)/versions/(sv\d+)/publish", self.path):
@@ -281,10 +286,13 @@ def make_server(state: State):
                 return self.send(201, state.risks[rid])
             if m := re.fullmatch(r"/api/v1/risks/(r\d+)/assessments", self.path):
                 state.assessments.append((m.group(1), body))
+                state.risk_assessments.setdefault(m.group(1), []).insert(0, {"id": "a", **body})
                 state.risks[m.group(1)]["assessment_count"] += 1
                 return self.send(201, {"id": "a"})
             if m := re.fullmatch(r"/api/v1/risks/(r\d+)/actions", self.path):
                 state.actions.append((m.group(1), body))
+                state.risk_actions.setdefault(m.group(1), []).insert(
+                    0, {"id": "x", "created_at": f"2026-12-0{len(state.actions)}T00:00:00Z", **body})
                 state.risks[m.group(1)]["action_count"] += 1
                 return self.send(201, {"id": "x"})
             return self.send(404, {})
@@ -297,6 +305,32 @@ def make_server(state: State):
                 self.page(state.components[m.group(1)])
             elif path == "/api/v1/scenarios":
                 self.page(state.scenarios)
+            elif m := re.fullmatch(r"/api/v1/scenarios/(sc\d+)/versions/(sv\d+)", path):
+                self.send(200, next(s for s in state.scenarios if s["version_id"] == m.group(2)))
+            elif m := re.fullmatch(r"/api/v1/models/(m\d+)", path):
+                self.send(200, state.models[m.group(1)])
+            elif m := re.fullmatch(r"/api/v1/models/(m\d+)/dependencies", path):
+                deps = state.uploads["imp1"]["dependencies"]
+                self.page([{"id": f"d{i}", "provider_id": f"c-{d['provider_id']}", "dependent_id": f"c-{d['dependent_id']}",
+                            "dependency_type": d["dependency_type"], "weight": f"{d['weight']:.4f}",
+                            "propagation_probability": f"{d['propagation_probability']:.4f}",
+                            "delay_steps": d["delay_steps"]} for i, d in enumerate(deps)])
+            elif m := re.fullmatch(r"/api/v1/models/(m\d+)/business-services", path):
+                env = state.uploads["imp1"]
+                self.page([{**s, "id": f"s-{s['external_key']}", "components": [
+                    {"component_id": f"c-{sc['component_id']}", "mandatory": sc["mandatory"], "weight": f"{sc['weight']:.4f}"}
+                    for sc in env["service_components"] if sc["service_id"] == s["external_key"]]}
+                    for s in env["business_services"]])
+            elif m := re.fullmatch(r"/api/v1/models/(m\d+)/components/c-([\w-]+)/provenance", path):
+                self.send(200, {"items": [p for p in state.uploads["imp1"]["provenance"] if p["entity_key"] == m.group(2)]})
+            elif m := re.fullmatch(r"/api/v1/control-sets/(cs\d+)/effects", path):
+                cs = next(c for c in state.control_sets if c["id"] == m.group(1))
+                self.send(200, {"items": [{**e, "multiplier": f"{float(e['multiplier']):.4f}"} for e in cs["effects"]],
+                                "total": len(cs["effects"])})
+            elif m := re.fullmatch(r"/api/v1/risks/(r\d+)/(assessments|actions)", path):
+                src = state.risk_assessments if m.group(2) == "assessments" else state.risk_actions
+                items = src.get(m.group(1), [])
+                self.send(200, {"items": items, "total": len(items)})
             elif path == "/api/v1/parameter-sets":
                 self.page(state.param_sets)
             elif path == "/api/v1/protective-controls":
@@ -492,3 +526,93 @@ def test_credentials_file_must_be_private(stand, tmp_path, monkeypatch, capsys):
     secret.chmod(0o600)
     assert run(url, "--credentials-file", str(secret), "--dry-run") == 0
     assert state.writes == []
+
+
+# ------------------------------------------------------------------------------------- export
+
+
+def canon(data):
+    """Данные без служебных ключей, списки отсортированы: порядок выдачи API не важен."""
+    data = copy.deepcopy(data)
+    data.pop("_exported", None)
+    for s in data["scenarios"]:
+        s.setdefault("recoveries", [])
+        s.setdefault("common_cause_events", [])
+
+    def srt(x):
+        if isinstance(x, dict):
+            return {k: srt(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return sorted((srt(i) for i in x), key=lambda i: json.dumps(i, sort_keys=True, ensure_ascii=False))
+        return x
+    risks = data.pop("risks")
+    return srt(data), risks  # риски сохраняют порядок кодов
+
+
+def export_to(url, path, *extra):
+    return run(url, "--export", "--output", str(path), *extra)
+
+
+def test_export_is_read_only_and_reproduces_the_data_file(stand, tmp_path, capsys):
+    state, url = stand
+    assert run(url) == 0
+    state.writes.clear()
+    capsys.readouterr()
+    out = tmp_path / "exported.json"
+    assert export_to(url, out) == 0
+    assert state.writes == []  # ни одного не-GET запроса (вход в систему POST-ом не считается записью)
+    text = capsys.readouterr().out
+    assert "компонентов: 32 -> 32" in text and "связей: 51 -> 51" in text and "сервисов: 5 -> 5" in text
+    assert "убрано 0, добавлено 0" in text
+    exported = json.loads(out.read_text(encoding="utf-8"))
+    assert canon(exported) == canon(DATA_JSON)
+    assert "СИНТЕТИЧЕСК" in exported["_note"]
+    dump = out.read_text(encoding="utf-8")
+    for forbidden in ("organization_id", "created_by", "owner_user_id", "created_at", "updated_at", "version_id"):
+        assert forbidden not in dump
+
+
+def test_export_refuses_to_overwrite_without_force(stand, tmp_path):
+    state, url = stand
+    assert run(url) == 0
+    out = tmp_path / "exported.json"
+    out.write_text("{}", encoding="utf-8")
+    assert export_to(url, out) == 1 and out.read_text(encoding="utf-8") == "{}"
+    assert export_to(url, out, "--force") == 0 and json.loads(out.read_text(encoding="utf-8"))["infrastructure"]
+
+
+def test_export_requires_output_and_published_objects(stand, tmp_path, capsys):
+    state, url = stand
+    assert run(url, "--export") == 1 and "--output" in capsys.readouterr().err
+    assert export_to(url, tmp_path / "x.json") == 1  # на пустом стенде нечего выгружать
+    assert not (tmp_path / "x.json").exists() and state.writes == []
+
+
+def test_export_then_seed_round_trip_gives_the_same_objects(stand, tmp_path, monkeypatch):
+    state, url = stand
+    assert run(url) == 0
+    out = tmp_path / "exported.json"
+    assert export_to(url, out) == 0
+
+    second = State()
+    server = make_server(second)
+    try:
+        url2 = f"http://127.0.0.1:{server.server_address[1]}"
+        assert run(url2, "--data", str(out)) == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    wrap = lambda up: {"infrastructure": up, "scenarios": [], "risks": []}  # noqa: E731
+    assert canon(wrap(second.uploads["imp1"]))[0] == canon(wrap(state.uploads["imp1"]))[0]
+    strip = lambda items: [{k: v for k, v in i.items() if k not in ("id", "scenario_id", "version_id", "model_id")}  # noqa: E731
+                           for i in items]
+    assert strip(second.scenarios) == strip(state.scenarios)
+    assert strip(second.param_sets) == strip(state.param_sets)
+    assert sorted((c["name"], c["control_type"], c["description"]) for c in second.controls) == \
+        sorted((c["name"], c["control_type"], c["description"]) for c in state.controls)
+    assert sorted((e["multiplier"], e["target_id"]) for e in second.control_sets[0]["effects"]) == \
+        sorted((e["multiplier"], e["target_id"]) for e in state.control_sets[0]["effects"])
+    assert [(r["code"], r["title"], r["category"], r["description"]) for r in second.risks.values()] == \
+        [(r["code"], r["title"], r["category"], r["description"]) for r in state.risks.values()]
+    assert [b for _, b in second.assessments] == [b for _, b in state.assessments]
+    assert [b for _, b in second.actions] == [b for _, b in state.actions]
