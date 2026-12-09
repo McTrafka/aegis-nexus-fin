@@ -147,6 +147,9 @@ const ENTRIES: readonly Entry[] = [
   riskDescription(lower(SCN_PERIMETER), '3,5', '1,4', 61),
   riskDescription(lower(SCN_POWER), '13,5', '3,7', 73),
   riskDescription(lower(SCN_DBMS), '5,2', '1,5', 71),
+  // Исправленный регистр аббревиатур (ЦОД, СУБД); строки выше — прежний текст, он ещё может быть на действующих стендах.
+  riskDescription(SCN_POWER, '13,5', '3,7', 73),
+  riskDescription(SCN_DBMS, '5,2', '1,5', 71),
 
   // Действия по реагированию
   action(CTRL_BACKUP),

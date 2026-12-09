@@ -11,6 +11,9 @@
   4. (необязательно, раздел risk_story файла данных) история рисков: владелец демо-пользователь (PATCH owner_user_id
      с If-Match) и оценка риска (POST /risks/{id}/assessments, годовые частоты берутся из последней оценки —
      ALE не меняется). Оценки — append-only: если последняя оценка уже с нужными значениями, запись пропускается.
+     Там же необязательно: исправленное описание риска (PATCH description с If-Match, если текст отличается) и
+     владелец («self») со сроком (ISO-дата) у открытых действий по реагированию (PATCH /risk-actions/{id};
+     API не отдаёт ETag действия отдельным GET, поэтому If-Match: *, как при публикации в demo_seed.py).
 
 Идемпотентность запусков: Idempotency-Key = хеш входов запуска и отпечатка финансовых параметров. Тот же
 ключ возвращает тот же запуск (сервер хранит ключ в запуске), изменение параметров даёт новый запуск.
@@ -26,12 +29,14 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
+import re
 import ssl
 import stat
 import sys
@@ -514,23 +519,46 @@ def print_comparison(client: Client, runs: dict, risks: list[dict], relinked: in
 
 ASSESSMENT_FIELDS = ("likelihood", "impact", "residual_likelihood", "residual_impact")
 STORY_OWNER = "self"
+STORY_FIELDS = {"owner", "assessment", "description", "action"}
+ACTION_FIELDS = {"owner", "due_date"}
+OPEN_ACTION_STATUSES = ("planned", "in_progress")
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DESCRIPTION_MAX = 5000  # RiskUpdate.description
 
 
 def validate_story(data: dict) -> dict[str, dict]:
     """risk_story из файла данных: коды только из risk_codes, владелец «self», оценки 1..5, остаточный риск не выше исходного."""
     story = data.get("risk_story") or {}
     if not isinstance(story, dict):
-        raise DemoError("risk_story должен быть объектом {код риска: {owner, assessment}}")
+        raise DemoError("risk_story должен быть объектом {код риска: {owner, description, action, assessment}}")
     story = {k: v for k, v in story.items() if not k.startswith("_")}  # _note и подобные комментарии
     codes = set(data.get("risk_codes") or [])
     unknown = sorted(c for c in story if c not in codes)
     if unknown:
         raise DemoError("risk_story: коды нет в risk_codes: " + ", ".join(unknown))
     for code, entry in story.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"owner", "assessment"}:
-            raise DemoError(f"risk_story.{code}: допустимы только поля owner и assessment")
+        if not isinstance(entry, dict) or not set(entry) <= STORY_FIELDS:
+            raise DemoError(f"risk_story.{code}: допустимы только поля {', '.join(sorted(STORY_FIELDS))}")
         if entry.get("owner") not in (None, STORY_OWNER):
             raise DemoError(f"risk_story.{code}.owner: допустимо только «{STORY_OWNER}» (демо-пользователь)")
+        description = entry.get("description")
+        if description is not None and (not isinstance(description, str) or not description.strip()
+                                        or len(description) > DESCRIPTION_MAX):
+            raise DemoError(f"risk_story.{code}.description: непустая строка не длиннее {DESCRIPTION_MAX} символов")
+        action = entry.get("action")
+        if action is not None:
+            if not isinstance(action, dict) or not action or not set(action) <= ACTION_FIELDS:
+                raise DemoError(f"risk_story.{code}.action: объект с полями {', '.join(sorted(ACTION_FIELDS))}")
+            if action.get("owner") not in (None, STORY_OWNER):
+                raise DemoError(f"risk_story.{code}.action.owner: допустимо только «{STORY_OWNER}» (демо-пользователь)")
+            due = action.get("due_date")
+            if due is not None:
+                try:
+                    if not isinstance(due, str) or not ISO_DATE.fullmatch(due):
+                        raise ValueError(due)
+                    date.fromisoformat(due)
+                except ValueError as exc:
+                    raise DemoError(f"risk_story.{code}.action.due_date: нужна дата ГГГГ-ММ-ДД, получено {due!r}") from exc
         assessment = entry.get("assessment")
         if assessment is None:
             continue
@@ -559,11 +587,47 @@ def assessment_matches(latest: dict | None, desired: dict) -> bool:
     return desired.get("rationale") is None or latest.get("rationale") == desired["rationale"]
 
 
+def patch_action(client: Client, action_id: str, body: dict) -> None:
+    """PATCH /risk-actions/{id}. Отдельного GET с ETag у действия нет (ETag — хеш строки в БД), поэтому If-Match: *."""
+    client.send("PATCH", f"/api/v1/risk-actions/{action_id}", body, headers={"If-Match": "*"})
+
+
+def story_actions(client: Client, risk: dict, entry: dict, me: dict, dry_run: bool) -> tuple[int, int]:
+    """Владелец и срок открытых действий риска. Возвращает (записей, без изменений)."""
+    wanted = entry["action"]
+    label = risk["code"]
+    actions = [a for a in client.get(f"/api/v1/risks/{risk['id']}/actions")["items"]
+               if a.get("status") in OPEN_ACTION_STATUSES]
+    if not actions:
+        print(f"  {label}: открытых действий нет — владелец и срок не заданы")
+        return 0, 0
+    written = unchanged = 0
+    for action in actions:
+        body = {}
+        if wanted.get("owner") == STORY_OWNER and action.get("owner_user_id") != me["id"]:
+            body["owner_user_id"] = me["id"]
+        if wanted.get("due_date") is not None and action.get("due_date") != wanted["due_date"]:
+            body["due_date"] = wanted["due_date"]
+        if not body:
+            print(f"  {label}: действие, владелец и срок {UNCHANGED}")
+            unchanged += 1
+            continue
+        shown = ", ".join(([f"владелец {me['username']}"] if "owner_user_id" in body else [])
+                          + ([f"срок {body['due_date']}"] if "due_date" in body else []))
+        if dry_run:
+            print(f"  {label}: у действия будет задано: {shown} (dry-run, запись не выполнена)")
+            continue
+        patch_action(client, action["id"], body)
+        print(f"  {label}: у действия задано: {shown}")
+        written += 1
+    return written, unchanged
+
+
 def step_story(client: Client, risks: list[dict], story: dict[str, dict], dry_run: bool) -> tuple[int, int]:
-    """Владелец и оценка демо-рисков по risk_story. Возвращает (записей, без изменений)."""
+    """Владелец, описание, действия и оценка демо-рисков по risk_story. Возвращает (записей, без изменений)."""
     if not story:
         return 0, 0
-    print("Шаг 4. История рисков: владельцы и оценки")
+    print("Шаг 4. История рисков: владельцы, описания, действия и оценки")
     me = client.get("/api/v1/auth/me")
     written = unchanged = 0
     for risk in risks:
@@ -582,6 +646,21 @@ def step_story(client: Client, risks: list[dict], story: dict[str, dict], dry_ru
                 patch_owner(client, risk["id"], me["id"])
                 print(f"  {label}: назначен владелец — {me['username']}")
                 written += 1
+        text = entry.get("description")
+        if text is not None:
+            current = client.get(f"/api/v1/risks/{risk['id']}")
+            if current.get("description") == text:
+                print(f"  {label}: описание {UNCHANGED}")
+                unchanged += 1
+            elif dry_run:
+                print(f"  {label}: будет исправлено описание (dry-run, запись не выполнена)")
+            else:
+                patch_risk(client, risk["id"], {"description": text})
+                print(f"  {label}: описание исправлено")
+                written += 1
+        if entry.get("action") is not None:
+            w, u = story_actions(client, risk, entry, me, dry_run)
+            written, unchanged = written + w, unchanged + u
         desired = entry.get("assessment")
         if desired is None:
             continue
