@@ -33,7 +33,7 @@ function csvMetrics(text: string): Map<string, string> {
   return new Map(rows.map(([record, , metric, value]) => [`${record}.${metric}`, value ?? '']));
 }
 
-test('Monte Carlo: p05, p10 and the zero-impact share; older result: «нет данных»', async ({ browser }) => {
+test('Monte Carlo: p05, p10 and the zero-impact share; older result: hidden in the workspace, «нет данных» in the console', async ({ browser }) => {
   const page = await login(browser);
   const n = Number(runs!.baseline_zero_impact_iterations);
   const total = Number(runs!.iterations);
@@ -55,11 +55,12 @@ test('Monte Carlo: p05, p10 and the zero-impact share; older result: «нет д
   await expect(page.locator('.stat__label', { hasText: /^p05$/ })).toBeVisible();
   await expect(page.locator('.stat__label', { hasText: /^p10$/ })).toBeVisible();
 
-  // a result stored before 0.18.0 (no p05/p10, no zero-impact share)
+  // a result stored before 0.18.0 (no p05/p10, no zero-impact share): the workspace hides the
+  // card without data, the console keeps «нет данных»
   await page.goto(`/workspace/simulations/${runs!.legacy_run}`);
-  const legacy = page.getByTestId('mc-shape');
-  await expect(legacy).toBeVisible({ timeout: 30_000 });
-  await expect(legacy.getByText('нет данных')).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: 'Результат моделирования' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Показатель последствий').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('mc-shape')).toHaveCount(0);
   await page.goto(`/console/simulation/runs/${runs!.legacy_run}`);
   await expect(page.getByText('Повторы без последствий')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.stat__value', { hasText: /^нет данных$/ })).toHaveCount(3);
