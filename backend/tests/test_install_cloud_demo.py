@@ -454,6 +454,56 @@ def test_staging_certificate_is_replaced_by_a_production_one(host: Host) -> None
     assert "not requested again" in host.install("--issue-certificate", AEGIS_ACME_EMAIL="ops@example.org").output
 
 
+def _production_after_staging(host: Host, **env: str) -> subprocess.CompletedProcess[str]:
+    host.install()
+    host.install("--issue-certificate", "--acme-staging", AEGIS_ACME_EMAIL="ops@example.org")
+    return host.run("--issue-certificate", AEGIS_ACME_EMAIL="ops@example.org", **env)
+
+
+def test_hook_copies_the_selinux_context_of_edge_tls_while_the_edge_runs(host: Host) -> None:
+    host.install()
+    host.install("--issue-certificate", "--acme-staging", AEGIS_ACME_EMAIL="ops@example.org",
+                 FAKE_SELINUX_ENABLED="1")
+    done = host.run("--issue-certificate", AEGIS_ACME_EMAIL="ops@example.org", FAKE_SELINUX_ENABLED="1")
+    assert done.returncode == 0, done.output[-3000:]
+    assert host.fake_state()["containers"]["aegis-edge"]["running"] is True
+    reference = f"--reference={host.state / 'edge-tls'}"
+    chcon = [c for c in host.calls("chcon") if reference in c]
+    assert chcon and all(c.startswith("chcon -R -h ") for c in chcon)
+    joined = "\n".join(chcon)
+    # the new version directory (before it is renamed into versions/), and both new symlinks
+    assert "edge-tls/versions/.incoming." in joined
+    assert "edge-tls/.current.new" in joined and "edge-tls/.previous.new" in joined
+
+
+def test_hook_does_not_call_chcon_without_selinux(host: Host) -> None:
+    _production_after_staging(host)
+    assert host.calls("chcon") == []
+    assert (host.state / "edge-tls" / "current" / "privkey.pem").exists()
+
+
+def test_hook_stops_when_the_selinux_context_cannot_be_copied(host: Host) -> None:
+    host.install()
+    done = host.run("--issue-certificate", "--acme-staging", AEGIS_ACME_EMAIL="ops@example.org",
+                    FAKE_SELINUX_ENABLED="1", FAKE_CHCON_FAIL="1")
+    assert done.returncode != 0 and "chcon --reference=" in done.output
+    assert not (host.state / "edge-tls" / "current").exists()
+
+
+def test_rolled_back_production_certificate_is_not_reported_as_installed(host: Host) -> None:
+    host.install()
+    host.install("--issue-certificate", "--acme-staging", AEGIS_ACME_EMAIL="ops@example.org")
+    staging = (host.state / "edge-tls" / "current").resolve()
+    # certbot exits 0 although its deploy hook failed (nginx -t) and rolled back to the staging pair
+    done = host.run("--issue-certificate", AEGIS_ACME_EMAIL="ops@example.org",
+                    FAKE_FAIL="nginx-t", FAKE_CERTBOT_IGNORES_HOOK_FAILURE="1")
+    assert done.returncode != 0
+    assert "nginx -t failed with version" in done.output
+    assert "ok: certificate installed" not in done.output
+    assert "deploy hook did not install the certificate that certbot holds" in done.output
+    assert (host.state / "edge-tls" / "current").resolve() == staging
+
+
 def test_rerun_on_a_correct_installation_changes_nothing(host: Host) -> None:
     host.install()
     host.install("--issue-certificate", AEGIS_ACME_EMAIL="ops@example.org", AEGIS_CERTBOT=str(FAKEBIN / "certbot"))

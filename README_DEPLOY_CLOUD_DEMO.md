@@ -231,6 +231,17 @@ docker exec -it aegis-api python -m aegis_nexus.cli.create_admin --actor <пер
     `down` останавливает и удаляет контейнеры и сети проекта (данные лежат в bind-каталоге `/var/lib/aegis-nexus/postgres`, а не в томе Docker; `down` без `-v` ничего не удаляет сверх этого). Последняя команда должна быть пустой; если осталась сеть или контейнер `aegis-*`, удалите их вручную (`docker rm -f <имя>`, `docker network rm <имя>`). Образ `postgres:17-alpine` и каталог логов `/var/log/aegis-nexus` оставляют: установщик их не пересоздаёт, а логи нужны для диагностики. Правила firewall и sshd на этом этапе установщик не менял, их трогать не нужно.
   - После этого `bash install_cloud_demo.sh --dry-run` должен показать `installation state: fresh`. Скачайте установщик нового релизного коммита (раздел 4), задайте `AEGIS_RELEASE_COMMIT` на него и запустите установку с шага 3 таблицы раздела 5. Повторный запуск со старым коммитом приведёт к той же ошибке, а запуск нового коммита без очистки остановится на конфликте с записанным состоянием.
   - Если на хосте уже есть администраторы или данные, этот способ не применять: сначала бэкап (раздел 10), затем решение принимает архитектор.
+- **`deploy-hook: ERROR: nginx -t failed with version <id>; the previous pair stays active` при выпуске production-сертификата или продлении (`--issue-certificate` после `--acme-staging`, `aegis-certbot-renew.timer`).** Установщик в этом случае останавливается с сообщением, что активная пара не совпадает с сертификатом certbot или всё ещё staging.
+  - Причина: на хосте с SELinux Enforcing каталог `/var/lib/aegis-nexus/edge-tls` монтируется в edge с `:Z` и получает метку контейнера (`container_file_t:s0:cNNN,cMMM`). Файлы, которые deploy hook создаёт на хосте, пока edge запущен, получали метку процесса hook (`s0` без категорий), и nginx в контейнере не мог их прочитать: `nginx -t` падал, hook откатывался на прежнюю (staging) пару. Тот же сбой ломал бы каждое автоматическое продление при работающем edge. Certbot при этом завершается с кодом 0 и лишь предупреждает.
+  - В релизах с исправлением hook сам копирует SELinux-контекст `edge-tls` на новую версию и ссылки (`chcon -R -h --reference`), а установщик после certbot проверяет, что активная пара совпадает с `/etc/letsencrypt/live/aegis-cloud-demo/fullchain.pem` и не staging. Ручное восстановление нужно только на хосте со старым релизом (под root, пути по умолчанию):
+    ```bash
+    docker stop aegis-edge
+    RENEWED_LINEAGE=/etc/letsencrypt/live/aegis-cloud-demo /opt/aegis-nexus/deploy/cloud/certbot/deploy-hook.sh
+    chcon -R -h --reference=/var/lib/aegis-nexus/edge-tls /var/lib/aegis-nexus/edge-tls
+    docker start aegis-edge
+    bash /opt/aegis-nexus/install_cloud_demo.sh --verify
+    ```
+    Edge остановлен, поэтому hook лишь записывает пару; `chcon` выравнивает метки всего каталога по метке самого `edge-tls`; при старте контейнера метка `:Z` всё равно переприменяется. `--verify` подтверждает, что отдаётся именно `edge-tls/current/fullchain.pem`.
 - **Бэкап с владельцами и ACL и пробное восстановление** — раздел 10. Пока для текущего релиза нет свежей копии с `RESTORE VERIFY: PASS`, стенд не используется для данных, которые нельзя потерять.
 
 ## 9. Ограничения, проверяемые только на чистом Rocky 9 / AlmaLinux 9

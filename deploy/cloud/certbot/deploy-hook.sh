@@ -22,6 +22,11 @@
 #     is switched back to the previous version (and nginx reloaded on it), the new version is
 #     removed and the hook exits non-zero;
 #  4. on success the old active version becomes `previous`; older versions are pruned.
+#
+# SELinux (RHEL family): the edge mounts $DEST with `:Z`, so $DEST carries the container's MCS
+# label (container_file_t:s0:cNNN,cMMM). Everything the hook creates while the edge runs would
+# get the hook's own level (s0, no categories) and nginx could not read it, so every new
+# version directory, file and symlink gets the context of $DEST (chcon --reference).
 # Nothing secret is printed: only the version id, subject, expiry and certificate fingerprint.
 set -Eeuo pipefail
 umask 077
@@ -64,6 +69,16 @@ if [[ -n "$old_target" ]] \
     exit 0
 fi
 
+# Copy the SELinux context of $DEST onto the given paths (recursively, symlinks themselves).
+# No-op when SELinux is not in use (other distributions, CI); a failure is fatal because nginx
+# would not be able to read the pair.
+selinux_relabel() {
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
+        command -v chcon >/dev/null 2>&1 || fail "SELinux is enabled but chcon is not installed (coreutils)"
+        chcon -R -h --reference="$DEST" -- "$@"             || fail "chcon --reference=$DEST failed for $*; the edge could not read the new pair"
+    fi
+}
+
 id="$(date -u +%Y%m%dT%H%M%SZ)-${fingerprint:0:12}"
 [[ -e "$DEST/versions/$id" ]] && id="$id-$$"
 staging="$(mktemp -d "$DEST/versions/.incoming.XXXXXX")"
@@ -73,6 +88,7 @@ install -m 0444 -o "$EDGE_UID" -g "$EDGE_GID" "$lineage/fullchain.pem" "$staging
 install -m 0400 -o "$EDGE_UID" -g "$EDGE_GID" "$lineage/privkey.pem" "$staging/privkey.pem"
 chown "$EDGE_UID:$EDGE_GID" "$staging"
 chmod 0700 "$staging"
+selinux_relabel "$staging"
 mv -T "$staging" "$DEST/versions/$id"
 staging=""
 
@@ -81,6 +97,7 @@ switch_link() {
     local name="$1" target="$2"
     ln -sfn "$target" "$DEST/.$name.new"
     chown -h "$EDGE_UID:$EDGE_GID" "$DEST/.$name.new"
+    selinux_relabel "$DEST/.$name.new"
     mv -Tf "$DEST/.$name.new" "$DEST/$name"
 }
 
