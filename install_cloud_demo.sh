@@ -16,6 +16,13 @@
 #   ... bash install_cloud_demo.sh --enable-worker --enable-training   # + experimental training switch
 #   An add-on run that stopped halfway is continued by running the same flag again; a plain re-run
 #   stops with a message until then (README_DEPLOY_CLOUD_DEMO.md sections 11 and 12).
+#   Move a finished installation to a newer commit of the same history, keeping data, secrets, .env,
+#   certificate, firewall, timer and the recorded add-ons (README_DEPLOY_CLOUD_DEMO.md section 13); run the
+#   install_cloud_demo.sh OF THE TARGET COMMIT, AEGIS_RELEASE_COMMIT = the target:
+#   ... bash install_cloud_demo.sh --upgrade --preflight  # read-only checks
+#   ... bash install_cloud_demo.sh --upgrade --dry-run    # read-only checks + the exact plan
+#   ... bash install_cloud_demo.sh --upgrade              # backup, build, migrate, recreate; rolls back images/checkout on failure
+#   ... bash install_cloud_demo.sh --upgrade --rollback-upgrade   # put the previous release back after an interrupted upgrade
 #
 # Stack: PostgreSQL 17, API 0.16.2-working, frontend 0.12.1-working, migrations 0001-0018, the
 # cloud overlay (compose.cloud.yaml) with the edge proxy as the only published service (80/443).
@@ -111,6 +118,8 @@ HARDEN_SSH=0
 ENABLE_LLM=0
 ENABLE_WORKER=0
 ENABLE_TRAINING=0
+UPGRADE=0
+ROLLBACK_UPGRADE=0
 
 usage() { sed -n '2,/^set -E/p' "$0" | sed -n '/^#/p' | sed 's/^# \{0,1\}//'; }
 
@@ -125,6 +134,8 @@ while (( $# )); do
         --enable-llm) ENABLE_LLM=1 ;;
         --enable-worker) ENABLE_WORKER=1 ;;
         --enable-training) ENABLE_TRAINING=1 ;;
+        --upgrade) UPGRADE=1 ;;
+        --rollback-upgrade) ROLLBACK_UPGRADE=1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "ERROR: unknown argument: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -132,6 +143,8 @@ while (( $# )); do
 done
 # An add-on flag alone changes a finished installation; with --preflight/--dry-run/--verify it only checks.
 if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )) && [[ "$MODE" == install ]]; then MODE=addon; fi
+# --upgrade alone changes a finished installation; with --preflight/--dry-run it only checks (--verify stays plain).
+if (( UPGRADE )) && [[ "$MODE" == install ]]; then MODE=upgrade; fi
 
 # ------------------------------------------------------------------------------ output
 LOG_FILE=""
@@ -184,6 +197,12 @@ validate_parameters() {
         valid_email "$ACME_EMAIL" || fail "AEGIS_ACME_EMAIL is not a plain e-mail address"
     fi
     (( ACME_STAGING == 0 || ISSUE_CERT == 1 )) || fail "--acme-staging is only meaningful with --issue-certificate"
+    (( ! ROLLBACK_UPGRADE || UPGRADE )) || fail "--rollback-upgrade is used together with --upgrade"
+    if (( UPGRADE )); then
+        [[ "$MODE" != verify ]] || fail "--upgrade does not combine with --verify: run --verify on its own after the upgrade"
+        (( ! ENABLE_LLM && ! ENABLE_WORKER && ! ENABLE_TRAINING && ! ISSUE_CERT && ! HARDEN_SSH )) \
+            || fail "--upgrade does not combine with --enable-*, --issue-certificate or --harden-ssh (run them separately)"
+    fi
     if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )); then
         (( ! ISSUE_CERT && ! HARDEN_SSH )) \
             || fail "--enable-llm/--enable-worker/--enable-training do not combine with --issue-certificate or --harden-ssh (run them separately)"
@@ -219,6 +238,15 @@ TRAINING_ON=0
 # part is not held to the finished-installation checks, everything else still is.
 LLM_RESUME=0
 TRAINING_RESUME=0
+# --upgrade: OLD_RELEASE is the commit recorded as completed; VERIFY_PHASE "previous" checks the stack of
+# that release with the constants of this (newer) installer relaxed where they name the new release only.
+OLD_RELEASE=""
+UPGRADE_KIND=""
+UPGRADE_REASON=""
+UPGRADE_NEEDS_FETCH=0
+UPGRADE_ACTIVE=0
+VERIFY_PHASE=current
+PROBE_IMAGE=""
 
 # compose.worker.yaml (its ml-worker is in the "worker" profile) is only ever loaded before
 # compose.cloud.yaml and compose.cloud-worker.yaml, so the api never publishes a port or loses Secure cookies.
@@ -318,7 +346,7 @@ ensure_env_value() {
     mv -f "$tmp" "$PROJECT_DIR/.env"
 }
 
-# record_state KEY VALUE [KEY VALUE ...]: all pairs land in the state file with one rename(2).
+# record_state KEY VALUE [KEY VALUE ...] [-KEY ...]: all pairs land in the state file (and the -KEY ones are removed) with one rename(2).
 record_state() {
     local file tmp key
     file="$(INSTALL_STATE)"
@@ -326,7 +354,14 @@ record_state() {
     touch "$file"; chmod 0600 "$file"
     tmp="$(mktemp "$file.XXXXXX")"
     cp "$file" "$tmp"
-    while (( $# >= 2 )); do
+    while (( $# )); do
+        if [[ "$1" == -* ]]; then   # -KEY: remove the key (an upgrade clears its working keys in the same rename)
+            grep -v "^${1#-}=" "$tmp" > "$tmp.next" || true
+            mv -f "$tmp.next" "$tmp"
+            shift
+            continue
+        fi
+        (( $# >= 2 )) || break
         key="$1"
         grep -v "^$key=" "$tmp" > "$tmp.next" || true
         echo "$key=$2" >> "$tmp.next"
@@ -337,6 +372,7 @@ record_state() {
     mv -f "$tmp" "$file"
 }
 state_value() { sed -n "s/^$1=//p" "$(INSTALL_STATE)" 2>/dev/null | tail -1; }
+
 
 
 # ------------------------------------------------------------------------------ installation state
@@ -354,8 +390,12 @@ installation_state() {
     fi
     [[ -d "$PROJECT_DIR/.git" && ! -L "$PROJECT_DIR" ]] || { echo "conflict: $PROJECT_DIR exists and is not a Git checkout"; return; }
     local head recorded
+    if [[ -n "$(state_value upgrade_started)" ]]; then
+        echo "conflict: an upgrade from $(state_value upgrade_from) to $(state_value upgrade_to) did not finish: run the installer of $(state_value upgrade_to) with --upgrade to continue it, or with --upgrade --rollback-upgrade to put the previous release back (README_DEPLOY_CLOUD_DEMO.md section 13)"
+        return
+    fi
     head="$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
-    [[ "$head" == "$RELEASE" ]] || { echo "conflict: $PROJECT_DIR is at ${head:-?}, not $RELEASE (upgrades are not done by this installer)"; return; }
+    [[ "$head" == "$RELEASE" ]] || { echo "conflict: $PROJECT_DIR is at ${head:-?}, not $RELEASE (a plain run does not move the checkout: use --upgrade with the installer of the target commit, README_DEPLOY_CLOUD_DEMO.md section 13)"; return; }
     git -C "$PROJECT_DIR" symbolic-ref -q HEAD >/dev/null && { echo "conflict: $PROJECT_DIR is on a branch, expected a detached checkout"; return; }
     local unexpected
     unexpected="$(checkout_unexpected)"
@@ -668,7 +708,13 @@ preflight() {
         check "firewalld zone of the public interface resolved (runtime = permanent)" false
     fi
     check "sshd listens on port 22 (firewall keeps the ssh service)" sshd_on_22
-    local state; state="$(installation_state)"
+    local state
+    if (( UPGRADE )); then
+        upgrade_check
+        state="$UPGRADE_KIND${UPGRADE_REASON:+: $UPGRADE_REASON}"
+    else
+        state="$(installation_state)"
+    fi
     check "installation state: $state" test "${state%%:*}" != conflict
     local unfinished
     while IFS= read -r unfinished; do check "add-on: $unfinished" false; done < <(unfinished_addons)
@@ -681,10 +727,13 @@ preflight() {
     fi
     if [[ "$state" == resume || "$state" == installed ]]; then
         check "compose config: only edge publishes ports, $(( ${#ACTIVE_CONTAINERS[@]} )) services, flags and images" check_compose_config
+    elif (( UPGRADE )); then
+        say "  info: the compose config of the installed release is not judged by the constants of the target installer; the target tree's config is checked right after its checkout, before anything is built"
     else
         say "  info: compose config is checked by the install before any container starts (no checkout yet)"
     fi
     [[ -n "${ZONE:-}" ]] && say "  firewall now: $(firewall_plan 2>/dev/null || echo unknown)"
+    if (( UPGRADE )) && [[ "${state%%:*}" != conflict ]]; then preflight_upgrade; fi
     if (( ENABLE_LLM || ENABLE_WORKER || ENABLE_TRAINING )); then
         check "add-on: the installation of $RELEASE is complete (state: $state); add-ons never run on a fresh or half-done install" test "$state" = installed
         if [[ "$state" == installed ]]; then
@@ -853,6 +902,13 @@ on_failure() {
         docker stop "${STARTED_BY_RUN[@]}" >/dev/null 2>&1 || true
     fi
     if (( API_LLM_RECREATED )); then rollback_api_llm; fi
+    if (( UPGRADE_ACTIVE )); then
+        if upgrade_rollback "step [$STEP] failed (exit $code)"; then
+            echo "the previous release is running again and verifies; the upgrade can be started again with the same command (README_DEPLOY_CLOUD_DEMO.md section 13)" >&2
+        else
+            echo "CRITICAL: the previous release could not be put back and verified automatically; the upgrade state is kept: run the same command again to continue, or --upgrade --rollback-upgrade to retry the rollback (README_DEPLOY_CLOUD_DEMO.md section 13)" >&2
+        fi
+    fi
     if [[ "$MODE" == addon ]]; then
         echo "an add-on run that stopped halfway is continued by running the same --enable-* flag again; a plain re-run stops until then (README_DEPLOY_CLOUD_DEMO.md sections 11 and 12)" >&2
     fi
@@ -1469,6 +1525,428 @@ step_training() {
     ok "experimental training switched on (flag in .env, database switch); the experimental_ml grant is still to be given by the operator"
 }
 
+# ------------------------------------------------------------------------------ upgrade (--upgrade)
+# A finished installation moves to a newer commit of the same history. The installer that runs is the one
+# of the TARGET commit (compared byte for byte after the fetch): its constants describe the target tree, so
+# the stack is verified BEFORE the change with VERIFY_PHASE=previous (the checks that name the new release
+# only are relaxed), and after it with the full set. Kept: database, .env, secrets, certificate, firewall,
+# timer, the recorded add-ons. Changed: the checkout, the API/frontend images (the worker runs the API image),
+# the migrations of the target (forward only), the containers that depend on them.
+UPGRADE_BACKUP_SHOWN=""
+UPGRADE_BACKUP_PATH=""
+BACKUP_OVERRIDE="${AEGIS_TEST_BACKUP_SCRIPT:-}"   # a test double of deploy/cloud/backup.sh; honoured in test mode only
+
+# Where the target is fetched from: AEGIS_REPO_URL as the install does (GIT_ASKPASS or a credential helper of
+# this environment supply the credentials; the URL itself never holds any); without it the origin of the checkout.
+upgrade_fetch_url() {
+    local origin
+    if [[ -n "${AEGIS_REPO_URL:-}" ]]; then echo "$REPO_URL"; return 0; fi
+    origin="$(git -C "$PROJECT_DIR" config --get remote.origin.url 2>/dev/null || true)"
+    if valid_repo_url "$origin"; then echo "$origin"; else echo "$REPO_URL"; fi
+}
+upgrade_repo_reachable() {
+    GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code "$(upgrade_fetch_url)" refs/heads/main >/dev/null 2>&1
+}
+
+# Why RELEASE is no target for OLD_RELEASE; empty when it is one. With strict=1 (after the fetch) it must
+# also be in origin/main, as the install requires of its commit.
+upgrade_target_problem() {
+    local strict="${1:-0}"
+    if [[ "$RELEASE" == "$OLD_RELEASE" ]]; then
+        echo "$RELEASE is the release that is installed already (nothing to upgrade)"; return 0
+    fi
+    git -C "$PROJECT_DIR" cat-file -e "$RELEASE^{commit}" 2>/dev/null \
+        || { echo "commit $RELEASE is not in the checkout (not in main of the repository?)"; return 0; }
+    if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$OLD_RELEASE" "$RELEASE" 2>/dev/null; then
+        if git -C "$PROJECT_DIR" merge-base --is-ancestor "$RELEASE" "$OLD_RELEASE" 2>/dev/null; then
+            echo "$RELEASE is older than the installed release $OLD_RELEASE (downgrades are refused)"
+        else
+            echo "$RELEASE is not a descendant of the installed release $OLD_RELEASE (unrelated history; refused)"
+        fi
+        return 0
+    fi
+    if (( strict )) && ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$RELEASE" refs/remotes/origin/main 2>/dev/null; then
+        echo "commit $RELEASE is not in origin/main"
+    fi
+    return 0
+}
+
+# Sets UPGRADE_KIND (upgrade | upgrade-resume | conflict) and UPGRADE_REASON. Read-only. Unfinished add-ons
+# are reported by the preflight (unfinished_addons), not here.
+upgrade_check() {
+    UPGRADE_KIND=conflict; UPGRADE_REASON=""; UPGRADE_NEEDS_FETCH=0
+    local started head unexpected problem
+    OLD_RELEASE="$(state_value completed)"
+    started="$(state_value upgrade_started)"
+    if ! valid_commit "$OLD_RELEASE"; then
+        UPGRADE_REASON="no finished installation is recorded in $(INSTALL_STATE) (completed=${OLD_RELEASE:-none}); an upgrade needs one"; return 0
+    fi
+    if [[ "$(state_value commit)" != "$OLD_RELEASE" ]]; then
+        UPGRADE_REASON="the install state records commit $(state_value commit) but completed $OLD_RELEASE"; return 0
+    fi
+    if [[ ! -d "$PROJECT_DIR/.git" || -L "$PROJECT_DIR" ]]; then
+        UPGRADE_REASON="$PROJECT_DIR is not a Git checkout"; return 0
+    fi
+    if [[ -n "$started" ]]; then
+        if [[ "$(state_value upgrade_from)" != "$OLD_RELEASE" ]]; then
+            UPGRADE_REASON="the recorded upgrade starts from $(state_value upgrade_from), not from the installed release $OLD_RELEASE"; return 0
+        fi
+        if [[ "$(state_value upgrade_to)" != "$RELEASE" ]]; then
+            UPGRADE_REASON="an upgrade to $(state_value upgrade_to) was started and did not finish: run the installer of that commit with --upgrade (AEGIS_RELEASE_COMMIT=$(state_value upgrade_to)) to continue it, or --upgrade --rollback-upgrade to put $OLD_RELEASE back"; return 0
+        fi
+    else
+        if (( ROLLBACK_UPGRADE )); then UPGRADE_REASON="no unfinished upgrade is recorded: nothing to roll back"; return 0; fi
+        if [[ "$RELEASE" == "$OLD_RELEASE" ]]; then
+            UPGRADE_REASON="$RELEASE is the release that is installed already (nothing to upgrade)"; return 0
+        fi
+    fi
+    head="$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
+    if [[ "$head" != "$OLD_RELEASE" ]] && ! { [[ -n "$started" && "$head" == "$RELEASE" ]]; }; then
+        UPGRADE_REASON="$PROJECT_DIR is at ${head:-?}, not at the installed release $OLD_RELEASE"; return 0
+    fi
+    if git -C "$PROJECT_DIR" symbolic-ref -q HEAD >/dev/null; then
+        UPGRADE_REASON="$PROJECT_DIR is on a branch, expected a detached checkout"; return 0
+    fi
+    unexpected="$(checkout_unexpected)"
+    if [[ -n "$unexpected" ]]; then UPGRADE_REASON="$PROJECT_DIR has local changes: $unexpected"; return 0; fi
+    if (( ! ROLLBACK_UPGRADE )); then
+        if git -C "$PROJECT_DIR" cat-file -e "$RELEASE^{commit}" 2>/dev/null; then
+            problem="$(upgrade_target_problem 0)"
+            if [[ -n "$problem" ]]; then UPGRADE_REASON="$problem"; return 0; fi
+        else
+            UPGRADE_NEEDS_FETCH=1
+        fi
+    fi
+    UPGRADE_REASON=""
+    if [[ -n "$started" ]]; then UPGRADE_KIND=upgrade-resume; else UPGRADE_KIND=upgrade; fi
+}
+
+preflight_upgrade() {
+    say "  info: upgrade $OLD_RELEASE -> $RELEASE ($UPGRADE_KIND); add-ons recorded: worker=$(state_value worker) training=$(state_value training) llm=$(state_value llm)"
+    if (( ROLLBACK_UPGRADE )); then return 0; fi
+    check "upgrade: deploy/cloud/backup.sh is in the installed checkout (the backup runs first; no backup, no upgrade)" test -f "$PROJECT_DIR/deploy/cloud/backup.sh"
+    if (( UPGRADE_NEEDS_FETCH )); then
+        check "upgrade: repository: git ls-remote $(upgrade_fetch_url) refs/heads/main (GIT_ASKPASS if set; credentials never printed)" upgrade_repo_reachable
+        say "  info: $RELEASE is fetched during the upgrade; being a descendant of the installed release, being in origin/main and the installer comparison are checked right after the fetch, before anything changes"
+    else
+        check "upgrade: this installer equals install_cloud_demo.sh in $RELEASE" installer_matches_release
+        say "  info: $RELEASE is in the checkout already and descends from the installed release (no fetch, no Git credentials needed)"
+    fi
+}
+
+dry_run_upgrade() {
+    section "DRY-RUN PLAN: UPGRADE (nothing is changed)"
+    say "  upgrade state: $UPGRADE_KIND${UPGRADE_REASON:+: $UPGRADE_REASON}"
+    say "  from ${OLD_RELEASE:-?} to $RELEASE (repository $(upgrade_fetch_url); detached checkout in $PROJECT_DIR; must be in origin/main and a descendant of the installed release)"
+    say "  kept: database, secrets, .env, certificate, firewall, timer, the recorded add-ons (worker=$(state_value worker), training=$(state_value training), llm=$(state_value llm))"
+    plan "lock $LOCK_FILE; log and evidence in $LOG_ROOT/cloud-install-<utc>/ (0700, files 0600, no secrets)"
+    plan "verify the stack as installed BEFORE any change (drift stops the run; checks tied to the new release's version and registry are relaxed)"
+    plan "git fetch $(upgrade_fetch_url) main (GIT_ASKPASS / credential helper of this environment; skipped when $RELEASE is in the local origin/main); refuse the same commit, an older one, an unrelated one, one outside origin/main; this installer must equal install_cloud_demo.sh in $RELEASE"
+    plan "backup: deploy/cloud/backup.sh of the installed release (the run stops when it fails; the backup path is recorded and printed)"
+    plan "record in $(INSTALL_STATE): upgrade_started, upgrade_from, upgrade_to, upgrade_backup, the current image IDs and tags (kept also under aegis-nexus-rollback/*)"
+    plan "git checkout --detach $RELEASE under umask 022; normalise permissions of tracked files; release tree and migration checksums; compose config with the recorded overlays (cloud$( (( WORKER_ON )) && echo ', worker')$( (( LLM_ON )) && echo ', llm'))"
+    plan "compose build --pull api frontend (the worker runs the API image); the new image IDs are recorded only after the build succeeded"
+    plan "migrations of the target release, forward only, registry check against the expected set of the new tree; v14_6b security checks as the install runs them$( (( TRAINING_ON )) && echo ' (skipped: training has run, they assert ml_training_run = 0)')"
+    plan "recreate api, frontend$( (( WORKER_ON )) && echo ', ml-worker')$( (( LLM_ON )) && echo ', ollama (only if its config changed)'), edge with the recorded overlays; wait healthy"
+    plan "verify (the full --verify set); update $SYSTEMD_DIR units only if the release changed them; then record commit, completed and clear the upgrade keys"
+    plan "on a failure after the checkout: previous images retagged, previous checkout restored, containers recreated, verified; DATABASE MIGRATIONS ARE NOT ROLLED BACK (restore from the backup if needed); the state stays resumable"
+    say "DRY-RUN: plan complete (nothing was changed)"
+}
+
+images_recorded_for_old_release() {
+    [[ "$(state_value image_commit)" == "$OLD_RELEASE" && -n "$(state_value image_api)" && -n "$(state_value image_frontend)" ]]
+}
+
+# Every version in the database registry is one the target release knows (forward-only: the target adds, never drops).
+registry_known_to_target() {
+    local registry version
+    registry="$(registry_versions 2>/dev/null)" || return 1
+    [[ -n "$registry" ]] || return 1
+    for version in ${registry//,/ }; do
+        [[ ",$EXPECTED_REGISTRY," == *",$version,"* ]] || return 1
+    done
+}
+
+step_upgrade_fetch() {
+    section "FETCH AND CHECK THE TARGET COMMIT"
+    local url problem
+    url="$(upgrade_fetch_url)"
+    if git -C "$PROJECT_DIR" cat-file -e "$RELEASE^{commit}" 2>/dev/null \
+       && git -C "$PROJECT_DIR" merge-base --is-ancestor "$RELEASE" refs/remotes/origin/main 2>/dev/null; then
+        ok "commit $RELEASE is in the local origin/main already (no fetch, no Git credentials needed)"
+    else
+        say "  git fetch $url main (credentials from GIT_ASKPASS or the credential helper of this environment; never printed)"
+        ( umask 022; GIT_TERMINAL_PROMPT=0 git -C "$PROJECT_DIR" fetch --quiet --no-tags "$url" "+refs/heads/main:refs/remotes/origin/main" ) \
+            || fail "git fetch from $url failed (reachable? same GIT_ASKPASS as for the install? or fetch it yourself: git -C $PROJECT_DIR fetch origin main)"
+    fi
+    problem="$(upgrade_target_problem 1)"
+    [[ -z "$problem" ]] || fail "$problem"
+    installer_matches_release \
+        || fail "this installer ($SELF, sha256 $(sha256sum "$SELF" | cut -d' ' -f1)) differs from install_cloud_demo.sh in $RELEASE: run the installer of the target commit (git -C $PROJECT_DIR show $RELEASE:install_cloud_demo.sh)"
+    upgrade_units_plan
+    ok "target $RELEASE: descendant of $OLD_RELEASE, in origin/main, installer identical; systemd units to replace: ${UNITS_TODO[*]:-none}"
+}
+
+# One backup of the stack as it is, with the script of the installed release; nothing changes before it succeeded.
+step_upgrade_backup() {
+    section "BACKUP BEFORE THE UPGRADE (deploy/cloud/backup.sh)"
+    if [[ -n "$(state_value upgrade_backup)" ]]; then
+        UPGRADE_BACKUP_PATH="$(state_value upgrade_backup)"
+        ok "the first run of this upgrade took a backup: $UPGRADE_BACKUP_PATH (not repeated)"
+        return 0
+    fi
+    local script="$PROJECT_DIR/deploy/cloud/backup.sh" out path
+    if [[ "$TEST_MODE" == 1 && -n "$BACKUP_OVERRIDE" ]]; then script="$BACKUP_OVERRIDE"; fi
+    [[ -f "$script" && ! -L "$script" ]] || fail "backup script missing: $script"
+    if ! out="$(AEGIS_PROJECT_DIR="$PROJECT_DIR" AEGIS_STATE_DIR="$STATE_DIR" bash "$script" 2>&1)"; then
+        printf '%s\n' "$out" >&2
+        fail "the backup failed; nothing was changed (no upgrade without a backup)"
+    fi
+    printf '%s\n' "$out"
+    path="$(sed -n 's/^backup: OK //p' <<<"$out" | tail -1)"
+    if ! valid_path "$path" || [[ ! -d "$path" ]]; then fail "the backup script did not report an existing backup directory; nothing was changed"; fi
+    UPGRADE_BACKUP_PATH="$path"
+    ok "backup: $path"
+}
+
+# After this record a failure puts the previous release back; before it nothing was changed.
+upgrade_begin() {
+    section "RECORD THE UPGRADE (before anything changes)"
+    if [[ -n "$(state_value upgrade_started)" ]]; then
+        UPGRADE_ACTIVE=1
+        ok "continuing the upgrade started $(state_value upgrade_started): $(state_value upgrade_from) -> $(state_value upgrade_to); the previous images stay recorded"
+        return 0
+    fi
+    local api_tag frontend_tag
+    api_tag="$(docker container inspect -f '{{.Config.Image}}' aegis-api 2>/dev/null || true)"
+    frontend_tag="$(docker container inspect -f '{{.Config.Image}}' aegis-frontend 2>/dev/null || true)"
+    [[ -n "$api_tag" && -n "$frontend_tag" && -n "$(state_value image_api)" && -n "$(state_value image_frontend)" ]] \
+        || fail "cannot read the tags and recorded IDs of the running API and frontend images"
+    # Under names of their own, so that nothing prunes them (the build retags the API/frontend tags).
+    docker tag "$(state_value image_api)" "aegis-nexus-rollback/api:${OLD_RELEASE:0:12}" || fail "cannot keep the previous API image"
+    docker tag "$(state_value image_frontend)" "aegis-nexus-rollback/frontend:${OLD_RELEASE:0:12}" || fail "cannot keep the previous frontend image"
+    record_state upgrade_started "$(date -u +%Y-%m-%dT%H:%M:%SZ)" upgrade_from "$OLD_RELEASE" upgrade_to "$RELEASE" \
+        upgrade_phase begun upgrade_backup "$UPGRADE_BACKUP_PATH" upgrade_prev_image_commit "$(state_value image_commit)" \
+        upgrade_prev_image_api "$(state_value image_api)" upgrade_prev_image_frontend "$(state_value image_frontend)" \
+        upgrade_prev_tag_api "$api_tag" upgrade_prev_tag_frontend "$frontend_tag"
+    UPGRADE_ACTIVE=1
+    ok "recorded: $OLD_RELEASE -> $RELEASE, backup $UPGRADE_BACKUP_PATH, previous images api $(state_value upgrade_prev_image_api) frontend $(state_value upgrade_prev_image_frontend)"
+}
+
+step_upgrade_checkout() {
+    section "CHECKOUT $RELEASE"
+    record_state upgrade_phase checkout
+    ( umask 022; git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --detach "$RELEASE" ) || fail "git checkout of $RELEASE failed"
+    normalize_tree_permissions
+    [[ "$(git -C "$PROJECT_DIR" rev-parse HEAD)" == "$RELEASE" ]] || fail "HEAD is not $RELEASE"
+    installer_matches_release || fail "this installer ($SELF) differs from install_cloud_demo.sh in $RELEASE"
+    local unexpected; unexpected="$(checkout_unexpected)"
+    [[ -z "$unexpected" ]] || fail "$PROJECT_DIR has unexpected content: $unexpected"
+    verify_release_tree
+    check_compose_config || fail "compose config of $RELEASE with the recorded overlays: only edge may publish ports; services, images and flags must match"
+    ok "checkout $RELEASE (detached); compose config: only edge publishes ports, ${#ACTIVE_CONTAINERS[@]} services"
+}
+
+step_upgrade_build() {
+    section "BUILD IMAGES OF $RELEASE"
+    if [[ "$(state_value image_commit)" == "$RELEASE" ]] && images_match_record; then
+        ok "the images of $RELEASE are built and recorded (not rebuilt)"
+        return 0
+    fi
+    record_state upgrade_phase build
+    compose build --pull api frontend || fail "image build failed"
+    local api frontend
+    api="$(image_id "$API_IMAGE")"; frontend="$(image_id "$FRONTEND_IMAGE")"
+    [[ -n "$api" && -n "$frontend" ]] || fail "built images have no ID"
+    record_state image_commit "$RELEASE" image_api "$api" image_frontend "$frontend" upgrade_phase built
+    ok "built from $RELEASE: api $api, frontend $frontend (recorded; the worker runs the API image)"
+}
+
+step_upgrade_migrations() {
+    record_state upgrade_phase migrating upgrade_migrating 1
+    step_migrations
+}
+
+step_upgrade_recreate() {
+    section "RECREATE API, FRONTEND, ADD-ON CONTAINERS AND EDGE"
+    record_state upgrade_phase recreating upgrade_recreated 1
+    compose up -d --no-build --no-deps --force-recreate api frontend || fail "recreating api and frontend failed"
+    wait_healthy aegis-api 180
+    wait_healthy aegis-frontend 120
+    containers_run_recorded_images || fail "the recreated API/frontend containers do not use the images recorded for $RELEASE"
+    if (( WORKER_ON )); then
+        compose up -d --no-build --no-deps --force-recreate ml-worker || fail "recreating ml-worker failed"
+        wait_healthy "$WORKER_CONTAINER" 120
+    fi
+    if (( LLM_ON )); then
+        compose up -d --no-build --no-deps ollama || fail "updating aegis-ollama failed"
+        wait_healthy "$OLLAMA_CONTAINER" 300
+    fi
+    compose up -d --no-build --no-deps --force-recreate edge || fail "recreating the edge failed"
+    wait_healthy aegis-edge 60
+    ok "recreated with the recorded overlays (cloud$( (( WORKER_ON )) && echo ', worker')$( (( LLM_ON )) && echo ', llm'))"
+}
+
+# systemd units of the target release: replaced only when the installed file is exactly the previous release's
+# (anything else is drift and stops the run, decided before anything changes: upgrade_units_plan).
+# The certbot deploy hook is a tracked file: the checkout updated it.
+UNITS_TODO=()
+upgrade_units_plan() {
+    local unit dest
+    UNITS_TODO=()
+    for unit in "$SERVICE_UNIT" "$TIMER_UNIT"; do
+        dest="$SYSTEMD_DIR/$unit"
+        if [[ ! -e "$dest" ]]; then UNITS_TODO+=("$unit"); continue; fi
+        if cmp -s <(git -C "$PROJECT_DIR" show "$RELEASE:deploy/cloud/systemd/$unit" 2>/dev/null) "$dest"; then continue; fi
+        if cmp -s <(git -C "$PROJECT_DIR" show "$OLD_RELEASE:deploy/cloud/systemd/$unit" 2>/dev/null) "$dest"; then
+            UNITS_TODO+=("$unit")
+        else
+            fail "$dest differs from the release unit of both $OLD_RELEASE and $RELEASE (drift; not overwritten)"
+        fi
+    done
+}
+
+step_upgrade_units() {
+    section "SYSTEMD UNITS AND DEPLOY HOOK OF $RELEASE"
+    local unit changed=0
+    for unit in "${UNITS_TODO[@]}"; do
+        install -m 0644 "$PROJECT_DIR/deploy/cloud/systemd/$unit" "$SYSTEMD_DIR/$unit"
+        changed=1
+    done
+    if (( changed )); then
+        systemctl daemon-reload || fail "systemctl daemon-reload failed"
+        systemctl restart "$TIMER_UNIT" || fail "systemctl restart $TIMER_UNIT failed"
+    fi
+    step_systemd
+    [[ -x "$PROJECT_DIR/deploy/cloud/certbot/deploy-hook.sh" ]] || fail "deploy hook is not executable"
+    ok "units: ${UNITS_TODO[*]:-unchanged}; deploy hook = the one of $RELEASE (certbot calls it by its path in the checkout)"
+}
+
+upgrade_finish() {
+    local backup; backup="$(state_value upgrade_backup)"
+    UPGRADE_BACKUP_SHOWN="$backup"
+    record_state commit "$RELEASE" completed "$RELEASE" edge_mode "$(env_value AEGIS_EDGE_MODE)" \
+        release_previous "$OLD_RELEASE" upgraded "$(date -u +%Y-%m-%dT%H:%M:%SZ)" upgrade_last_backup "$backup" \
+        -upgrade_started -upgrade_from -upgrade_to -upgrade_phase -upgrade_backup -upgrade_prev_image_commit \
+        -upgrade_prev_image_api -upgrade_prev_image_frontend -upgrade_prev_tag_api -upgrade_prev_tag_frontend \
+        -upgrade_migrating -upgrade_recreated
+    UPGRADE_ACTIVE=0
+}
+
+wait_healthy_soft() {
+    local name="$1" timeout="${2:-120}" waited=0 status
+    while (( waited < timeout )); do
+        status="$(container_health "$name")"
+        [[ "$status" == healthy ]] && return 0
+        [[ "$status" == unhealthy || "$status" == missing ]] && return 1
+        sleep 2; waited=$((waited + 2))
+    done
+    return 1
+}
+
+# Puts the previous release back: checkout, image tags, recorded image IDs, containers; then verifies it.
+# Best effort and never exits (it runs from the failure trap); returns 0 only when the previous release
+# verifies. Database migrations are NOT undone. The state keeps the upgrade keys when it returns 1.
+upgrade_rollback() {
+    local reason="$1" rc=0 phase old backup kind id tag head
+    old="$(state_value upgrade_from)"
+    phase="$(state_value upgrade_phase)"
+    backup="$(state_value upgrade_backup)"
+    valid_commit "$old" || return 1
+    echo "UPGRADE ROLLBACK to $old ($reason; phase: ${phase:-?})" >&2
+    UPGRADE_ACTIVE=0
+    head="$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
+    if [[ "$phase" == begun && "$head" == "$old" ]]; then
+        echo "  nothing had been changed yet" >&2
+    else
+        if [[ "$head" != "$old" ]]; then
+            ( umask 022; git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --force --detach "$old" ) || rc=1
+            ( normalize_tree_permissions ) || rc=1
+        fi
+        for kind in api frontend; do
+            id="$(state_value "upgrade_prev_image_$kind")"; tag="$(state_value "upgrade_prev_tag_$kind")"
+            if [[ -n "$id" && -n "$tag" && "$(image_id "$tag")" != "$id" ]]; then docker tag "$id" "$tag" || rc=1; fi
+        done
+        if [[ -n "$(state_value upgrade_prev_image_commit)" ]]; then
+            record_state image_commit "$(state_value upgrade_prev_image_commit)" image_api "$(state_value upgrade_prev_image_api)" \
+                image_frontend "$(state_value upgrade_prev_image_frontend)" || rc=1
+        fi
+        if [[ "$phase" == recreating || "$phase" == finishing || -n "$(state_value upgrade_recreated)" ]]; then
+            compose up -d --no-build --no-deps --force-recreate api frontend >/dev/null || rc=1
+            if (( WORKER_ON )); then compose up -d --no-build --no-deps --force-recreate ml-worker >/dev/null || rc=1; fi
+            if (( LLM_ON )); then compose up -d --no-build --no-deps ollama >/dev/null || rc=1; fi
+            compose up -d --no-build --no-deps --force-recreate edge >/dev/null || rc=1
+            for id in aegis-api aegis-frontend aegis-edge; do wait_healthy_soft "$id" 180 || rc=1; done
+            if (( WORKER_ON )); then wait_healthy_soft "$WORKER_CONTAINER" 120 || rc=1; fi
+            if (( LLM_ON )); then wait_healthy_soft "$OLLAMA_CONTAINER" 300 || rc=1; fi
+        fi
+    fi
+    if (( rc == 0 )); then
+        VERIFY_PHASE=previous
+        PROBE_IMAGE="$(state_value image_api)"
+        verify_all || rc=1
+    fi
+    if [[ "$phase" == migrating || "$phase" == recreating || "$phase" == finishing || -n "$(state_value upgrade_migrating)" ]]; then
+        echo "  NOTE: the migrations of the target release may already be applied; database migrations cannot be rolled back, the previous release now runs on that schema. The backup taken before the upgrade: ${backup:-unknown} (restore: README_DEPLOY_CLOUD_DEMO.md section 10.5)" >&2
+    elif [[ -n "$backup" ]]; then
+        echo "  the backup taken before the upgrade: $backup" >&2
+    fi
+    if (( rc == 0 )); then
+        record_state upgrade_last_rollback "$(date -u +%Y-%m-%dT%H:%M:%SZ)" upgrade_last_backup "$backup" \
+            -upgrade_started -upgrade_from -upgrade_to -upgrade_phase -upgrade_backup -upgrade_prev_image_commit \
+            -upgrade_prev_image_api -upgrade_prev_image_frontend -upgrade_prev_tag_api -upgrade_prev_tag_frontend \
+        -upgrade_migrating -upgrade_recreated || return 1
+        echo "  rolled back: $old is installed again and verifies" >&2
+        return 0
+    fi
+    return 1
+}
+
+upgrade_main() {
+    take_lock
+    start_logging
+    trap on_failure EXIT
+    preflight || fail "preflight failed; nothing was changed"
+    upgrade_check
+    [[ "$UPGRADE_KIND" != conflict ]] || fail "$UPGRADE_KIND: $UPGRADE_REASON"
+    INSTALL_KIND=upgrade
+    say "install kind: $UPGRADE_KIND ($OLD_RELEASE -> $RELEASE)"
+    if (( ROLLBACK_UPGRADE )); then
+        section "ROLLBACK OF THE UNFINISHED UPGRADE"
+        upgrade_rollback "requested with --rollback-upgrade" \
+            || fail "the previous release did not verify after the rollback; the upgrade state is kept (see above)"
+        write_evidence
+        trap - EXIT
+        say "UPGRADE ROLLED BACK"
+        finish_logging
+        return 0
+    fi
+    if [[ "$UPGRADE_KIND" == upgrade ]]; then
+        VERIFY_PHASE=previous
+        PROBE_IMAGE="$(state_value image_api)"
+        verify_all || fail "the installation does not verify before the change; nothing was changed"
+        VERIFY_PHASE=current
+        PROBE_IMAGE=""
+    else
+        warn "continuing an unfinished upgrade: the stack is partly on the new release, so it is verified at the end (the previous images and the backup stay as recorded)"
+    fi
+    step_upgrade_fetch
+    step_upgrade_backup
+    upgrade_begin
+    step_upgrade_checkout
+    step_upgrade_build
+    step_upgrade_migrations
+    step_upgrade_recreate
+    record_state upgrade_phase finishing
+    verify_all || fail "post-upgrade verification failed"
+    step_upgrade_units
+    upgrade_finish
+    write_evidence
+    trap - EXIT
+    say "UPGRADE COMPLETE: $OLD_RELEASE -> $RELEASE (backup taken before it: $UPGRADE_BACKUP_SHOWN)"
+    finish_logging
+}
+
 # ------------------------------------------------------------------------------ verification (read-only)
 container_env_is() { docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -qx "$2"; }
 worker_role_login() { [[ "$(sql_scalar "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'aegis_worker'")" == t ]]; }
@@ -1483,7 +1961,11 @@ api_has_no_split_key() { ! docker container inspect -f '{{range .Mounts}}{{.Dest
 verify_worker() {
     check "worker: $WORKER_CONTAINER on aegis-internal only" on_internal_network_only "$WORKER_CONTAINER"
     check "worker: no egress from aegis-internal (1.1.1.1:443, 8.8.8.8:53, DNS)" no_egress_from_internal
-    check "worker: $WORKER_CONTAINER runs the API image $API_IMAGE" test "$(docker container inspect -f '{{.Config.Image}}' "$WORKER_CONTAINER" 2>/dev/null || true)" = "$API_IMAGE"
+    if [[ "$VERIFY_PHASE" == previous ]]; then   # the previous release may have used another tag: the worker runs the API's image
+        check "worker: $WORKER_CONTAINER runs the API image of the stack" test "$(container_image "$WORKER_CONTAINER")" = "$(container_image aegis-api)"
+    else
+        check "worker: $WORKER_CONTAINER runs the API image $API_IMAGE" test "$(docker container inspect -f '{{.Config.Image}}' "$WORKER_CONTAINER" 2>/dev/null || true)" = "$API_IMAGE"
+    fi
     check "worker: API enabled (AEGIS_ML_WORKER_ENABLED=true)" api_env_is AEGIS_ML_WORKER_ENABLED=true
     check "worker: the worker runs with the same flag" container_env_is "$WORKER_CONTAINER" AEGIS_ML_WORKER_ENABLED=true
     check "worker: aegis_worker may log in (role LOGIN)" worker_role_login
@@ -1503,7 +1985,7 @@ verify_worker() {
 
 no_egress_from_internal() {
     docker run --rm --network aegis-internal --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-        --user 10001:10001 --memory 128m --entrypoint python "$API_IMAGE" -c '
+        --user 10001:10001 --memory 128m --entrypoint python "${PROBE_IMAGE:-$API_IMAGE}" -c '
 import socket
 reached = []
 for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53)):
@@ -1637,12 +2119,21 @@ verify_all() {
     done
     for name in "${INACTIVE_CONTAINERS[@]}"; do check "$name absent" container_absent "$name"; done
     check "published ports: only aegis-edge (8080/tcp, 8443/tcp), none on any other container" only_edge_publishes
-    check "API and frontend images = the IDs recorded when built from the release" images_match_record
-    check "API and frontend containers run the recorded images" containers_run_recorded_images
-    check "migrations exactly $EXPECTED_REGISTRY" test "$(registry_versions 2>/dev/null)" = "$EXPECTED_REGISTRY"
-    check "API /api/v1/health/ready = 200 (inside the container)" api_ready
-    check "API version $API_VERSION" api_version_is
-    check "OpenAPI digest = ${CONTRACT_FILE##*/} (inside the container)" openapi_matches_contract
+    if [[ "$VERIFY_PHASE" == previous ]]; then
+        # The release that is running was built and checked by ITS installer: here only what does not depend on
+        # the constants of the newer one (image IDs as recorded, registry a subset of what the target knows).
+        check "API and frontend images were recorded when built from the installed release $OLD_RELEASE" images_recorded_for_old_release
+        check "API and frontend containers run the recorded images" containers_run_recorded_images
+        check "migrations recorded in the database are all known to the target release" registry_known_to_target
+        check "API /api/v1/health/ready = 200 (inside the container)" api_ready
+    else
+        check "API and frontend images = the IDs recorded when built from the release" images_match_record
+        check "API and frontend containers run the recorded images" containers_run_recorded_images
+        check "migrations exactly $EXPECTED_REGISTRY" test "$(registry_versions 2>/dev/null)" = "$EXPECTED_REGISTRY"
+        check "API /api/v1/health/ready = 200 (inside the container)" api_ready
+        check "API version $API_VERSION" api_version_is
+        check "OpenAPI digest = ${CONTRACT_FILE##*/} (inside the container)" openapi_matches_contract
+    fi
     check "API cookies Secure (AEGIS_COOKIE_SECURE=true; HttpOnly and SameSite=Strict are fixed in code)" api_env_is AEGIS_COOKIE_SECURE=true
     if (( WORKER_ON )); then
         verify_worker
@@ -1698,6 +2189,9 @@ write_evidence() {
         echo "installer: $SCRIPT_VERSION"
         echo "release: $RELEASE"
         echo "install kind: $INSTALL_KIND"
+        if [[ "$INSTALL_KIND" == upgrade ]]; then
+            echo "upgrade: $OLD_RELEASE -> $RELEASE; backup ${UPGRADE_BACKUP_SHOWN:-none}; images api $(state_value image_api) frontend $(state_value image_frontend)"
+        fi
         echo "host: $HOST ($EXPECTED_IP)"
         for name in "$POSTGRES_IMAGE" "$API_IMAGE" "$FRONTEND_IMAGE" "$EDGE_IMAGE"; do
             echo "image: $name $(docker image inspect -f '{{.Id}}' "$name" 2>/dev/null || echo '?')"
@@ -1780,11 +2274,12 @@ main() {
     load_overlay_state
     case "$MODE" in
         addon) addon_main; return ;;
+        upgrade) upgrade_main; return ;;
         preflight) preflight; return ;;
         dry-run)
             local rc=0
             preflight || rc=1
-            dry_run_plan
+            if (( UPGRADE )); then dry_run_upgrade; else dry_run_plan; fi
             return "$rc" ;;
         verify) verify_all; return ;;
     esac

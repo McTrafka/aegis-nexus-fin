@@ -311,6 +311,13 @@ elif cmd == "run":  # the egress probe on aegis-internal (see no_egress_from_int
         st["events"].append("egress-probe")
 elif cmd == "exec":
     exec_(args)
+elif cmd == "tag":  # docker tag SOURCE TARGET: SOURCE is a tag or an image ID
+    with State() as st:
+        source = st["images"].get(args[0]) or (args[0] if args[0] in st["images"].values() else None)
+        if not source:
+            die("Error response from daemon: No such image: " + args[0])
+        st["images"][args[1]] = source
+        st["events"].append("tag " + args[1])
 elif cmd == "stop":
     with State() as st:
         for name in args:

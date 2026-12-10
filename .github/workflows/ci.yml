@@ -1088,10 +1088,32 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: shellcheck (installer and deploy scripts)
-        run: shellcheck install_cloud_demo.sh deploy/cloud/require-compose.sh deploy/cloud/certbot/deploy-hook.sh deploy/cloud/ci/edge-check.sh deploy/cloud/ci/install-check.sh
+        run: shellcheck install_cloud_demo.sh deploy/cloud/require-compose.sh deploy/cloud/certbot/deploy-hook.sh deploy/cloud/ci/edge-check.sh deploy/cloud/ci/install-check.sh deploy/cloud/ci/upgrade-check.sh
 
       - name: Install, certificate (double), re-run and verify
         run: sudo --preserve-env=GITHUB_ACTIONS bash deploy/cloud/ci/install-check.sh
+
+  cloud-upgrade:
+    # install_cloud_demo.sh --upgrade end to end on this ephemeral runner: the stand is installed at the BASE
+    # commit of the pull request with the installer of that commit (real Docker builds, PostgreSQL 17, real
+    # backup.sh), then the installer of this checkout runs --preflight, --dry-run, --upgrade and --verify to
+    # the PR head. Only for pull requests (a push to main has no base to upgrade from); the script skips
+    # itself when the base is not a proper ancestor. Same OS-level doubles as "Cloud demo · fresh install".
+    name: Cloud demo · upgrade from the base commit
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: shellcheck (upgrade check)
+        run: shellcheck deploy/cloud/ci/upgrade-check.sh
+
+      - name: Install at the base commit, then --upgrade to this commit
+        run: sudo --preserve-env=GITHUB_ACTIONS env AEGIS_CI_UPGRADE_BASE=${{ github.event.pull_request.base.sha }} bash deploy/cloud/ci/upgrade-check.sh
 
   cloud-installer-tests:
     # The cloud demo installer test files run install_cloud_demo.sh hundreds of times on doubles
