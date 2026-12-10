@@ -151,7 +151,7 @@ function RunView({ runId }: { runId: string }) {
   }
   if (completed) actions.push(<RunLinkRisk key="link-risk" run={r} />);
   actions.push(
-    <Link key="console"className="btn btn--ghost" to={consoleUrl.run(r.id)}>
+    <Link key="console" className="btn btn--ghost" to={consoleUrl.run(r.id)}>
       {t('sim.srTech')} <ToConsole />
     </Link>,
   );
