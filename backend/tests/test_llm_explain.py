@@ -79,12 +79,16 @@ def test_valid_answer_is_rendered_by_the_server() -> None:
                      chat=lambda url, model, text, timeout, **kw: seen.append(text) or raw).result
     assert result["ai_generated"] is True and result["verified"] is False and result["prompt_version"] == PROMPT_VERSION
     texts = [s["text"] for s in result["statements"]]
-    assert texts[0] == "Показатель последствий (impact score): 21,66."
-    assert texts[1] == "В 21,7 % из 300 итераций последствий нет."
-    assert texts[2] == "Типичный исход (p50) — 32,59; тяжёлый исход (p95) — 32,59."
-    # the untrusted name appears only as data inside a server sentence
-    assert texts[3] == f"Актив «{INJECTION}» (критичность high): отказ с шага 0, вклад 12,3."
-    assert texts[4] == "Сервис «Card payments»: влияние 0,45, доступность 61 %."
+    assert texts[0] == ("В среднем по всем прогонам общая оценка тяжести последствий — 22 по шкале от 0 до 100 "
+                        "(0 — последствий нет; шкала условная, удобна для сравнения сценариев).")
+    assert texts[1] == "Примерно в 2 случаях из 10 (21,7 %) сбой проходит без последствий (по результатам 300 прогонов расчёта)."
+    assert texts[2] == ("В типичном случае оценка последствий — около 33; лишь примерно в 1 случае из 20 "
+                        "оценка последствий превышает 33 (оценка по шкале от 0 до 100).")
+    # the untrusted name appears only as data inside a server sentence; contribution 12.3 is not a share (> 1) and is not shown
+    assert texts[3] == f"Актив «{INJECTION}» (высокой критичности) пострадал с самого начала сценария, к концу сценария остаётся в отказе."
+    assert texts[4] == "Сервис «Card payments» был недоступен или работал с ограничениями в среднем около 45 % времени сценария."
+    for text in texts:  # no analyst jargon and no fact ids in the manager text
+        assert not any(word in text for word in ("p50", "p90", "p95", "impact score", "Monte Carlo", "итерац", "F-"))
     assert INJECTION not in seen[0]
 
 

@@ -35,7 +35,7 @@ test('after an API restart the lost job is reported and a new request succeeds',
       result: {
         ai_generated: true, verified: false, llm_model: 'local', prompt_version: 'explain-prompt-1.2', facts_sha256: 'a'.repeat(64),
         facts: [{ fact_id: 'F-IMPACT', kind: 'impact_score', value: '80.000000' }],
-        statements: [{ template: 'overall_impact', fact_ids: ['F-IMPACT'], text: 'Показатель последствий (impact score): 80.' }],
+        statements: [{ template: 'overall_impact', fact_ids: ['F-IMPACT'], text: 'Общая оценка тяжести последствий — 80 по шкале от 0 до 100.' }],
       },
     });
   });
@@ -58,7 +58,15 @@ test('after an API restart the lost job is reported and a new request succeeds',
   // ask again
   await pg.getByTestId('explain-button').click();
   await expect(pg.getByTestId('explain-result')).toBeVisible({ timeout: 15_000 });
-  await expect(pg.getByTestId('explain-statement')).toHaveText(/Показатель последствий \(impact score\): 80\./);
+  await expect(pg.getByTestId('explain-statement')).toHaveText('Общая оценка тяжести последствий — 80 по шкале от 0 до 100.');
+  // fact ids and raw values are in the analyst block, collapsed by default
+  const analyst = pg.getByTestId('explain-analyst');
+  await expect(analyst).toBeVisible();
+  await expect(analyst).not.toHaveAttribute('open', '');
+  await expect(pg.getByTestId('fact-row')).toBeHidden();
+  await analyst.locator('summary').click();
+  await expect(pg.getByTestId('fact-row')).toContainText('F-IMPACT');
+  await expect(pg.getByTestId('explain-statement')).not.toContainText('F-IMPACT');
   await expect(pg.getByTestId('explain-lost')).toHaveCount(0);
   expect(posts).toBe(2);
   expect(violations).toEqual([]);

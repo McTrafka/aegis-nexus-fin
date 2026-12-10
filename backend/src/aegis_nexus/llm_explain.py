@@ -400,56 +400,122 @@ def _pct(value: Any) -> str:
     return "нет данных" if number is None else f"{_fmt(number * 100, 1)} %"
 
 
-STATE_RU = {"failed": "отказ", "degraded": "работает с ограничениями", "recovering": "восстанавливается",
-            "recovered": "восстановлен", "operational": "работает"}
-QUANTILE_RU = {"F-P05": "лёгкий исход (p05)", "F-P10": "p10", "F-P50": "типичный исход (p50)",
-               "F-P90": "неблагоприятный исход (p90)", "F-P95": "тяжёлый исход (p95)"}
+CRITICALITY_RU = {"critical": "критичный", "high": "высокой критичности", "medium": "средней критичности",
+                  "low": "низкой критичности"}
+NBSP = "\u00a0"
 
 
-def _money(value: Any) -> str:
+def _plural_runs(count: Any) -> str:
+    """'по результатам N прогонов' (genitive): 1 прогона, 2 прогонов, 21 прогона."""
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        return "нескольких прогонов"
+    word = "прогона" if n % 10 == 1 and n % 100 != 11 else "прогонов"
+    return f"{n} {word}"
+
+
+def _money_short(value: Any) -> tuple[str, bool]:
+    """Money for a manager: rounded to ~2 significant digits ('3,8 млн ₸'). Returns (text, is_rounded)."""
+    number = _decimal(value)
+    if number is None:
+        return "нет данных", False
+    sign = "-" if number < 0 else ""
+    amount = abs(number)
+    for scale, unit, upper in ((Decimal(10) ** 9, "млрд", ""), (Decimal(10) ** 6, "млн", "млрд"), (Decimal(10) ** 3, "тыс.", "млн")):
+        if amount >= scale:
+            scaled = amount / scale
+            digits = Decimal("0.1") if scaled < 10 else Decimal("1")
+            rounded = scaled.quantize(digits, rounding=ROUND_HALF_UP)
+            if rounded >= 1000 and upper:  # 999.6 thousand is shown as 1 million
+                return f"{sign}1{NBSP}{upper}{NBSP}₸", True
+            text = f"{rounded:f}".rstrip("0").rstrip(".") if "." in f"{rounded:f}" else f"{rounded:f}"
+            return f"{sign}{text.replace('.', ',')}{NBSP}{unit}{NBSP}₸", rounded * scale != amount
+    return f"{sign}{int(amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}".replace(",", NBSP) + f"{NBSP}₸", amount != amount.to_integral_value()
+
+
+def _about(value: Any, word: str = "около") -> str:
+    text, rounded = _money_short(value)
+    return f"{word} {text}" if rounded else text
+
+
+def _score(value: Any) -> str:
+    """The 0-100 impact score, rounded for reading."""
     number = _decimal(value)
     if number is None:
         return "нет данных"
-    return f"{int(number.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}".replace(",", "\u00a0") + "\u00a0₸"
+    if number == 0:
+        return "0"
+    digits = 0 if abs(number) >= 10 else 1 if abs(number) >= 1 else 2
+    shown = f"{number.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP):f}"
+    if Decimal(shown) == 0:
+        return "меньше 0,01"
+    return shown.replace(".", ",")
 
 
-FIN_QUANTILE_RU = {"F-FIN-P50": "типичный ущерб (p50)", "F-FIN-P90": "неблагоприятный ущерб (p90)",
-                   "F-FIN-P95": "тяжёлый ущерб (p95)"}
+# quantile -> (clause when the quantile is 0, clause for a positive quantile)
+_QUANTILE_PHRASE = {
+    "p05": ("не менее чем в 1 случае из 20 {zero}", "почти всегда (в 19 случаях из 20) {noun} не ниже {v}"),
+    "p10": ("не менее чем в 1 случае из 10 {zero}", "не менее чем в 9 случаях из 10 {noun} не ниже {v}"),
+    "p50": ("не менее чем в половине случаев {zero}", "в типичном случае {noun} — {v}"),
+    "p90": ("не менее чем в 9 случаях из 10 {zero}", "в 9 случаях из 10 {noun} не превышает {v}"),
+    "p95": ("не менее чем в 19 случаях из 20 {zero}", "лишь примерно в 1 случае из 20 {noun} превышает {v}"),
+}
+
+
+def _quantile_clause(name: str, value: Any, *, money: bool) -> str:
+    """One plain clause for a quantile fact; a quantile of 0 means 'at least that share of runs has no impact'."""
+    number = _decimal(value)
+    if number is None:
+        return "нет данных"
+    zero, nonzero = _QUANTILE_PHRASE[name]
+    if number == 0:
+        return zero.format(zero="ущерба нет" if money else "сбой проходит без последствий")
+    word = "около" if name == "p50" else "примерно"
+    shown = _about(number, word) if money else (f"около {_score(number)}" if name == "p50" else _score(number))
+    return nonzero.format(noun="ущерб" if money else "оценка последствий", v=shown)
+
+
+def _join_clauses(first: str, second: str, tail: str = "") -> str:
+    text = f"{first}; {second}{tail}."
+    return text[0].upper() + text[1:]
 
 
 def _render_financial(template: str, facts: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]) -> str:
     if template == "financial_mean":
         iterations = (by_id.get("F-ITER") or {}).get("value")
-        count = f" по {iterations} итерациям" if iterations is not None else ""
-        return f"Средний ущерб{count} — {_money(facts[0]['value'])}."
+        count = f" по результатам {_plural_runs(iterations)} расчёта" if iterations is not None else ""
+        return f"Средний ущерб{count} — {_about(facts[0]['value'])}."
     if template == "financial_total":
         fact = facts[0]
         if fact.get("loss_kzt") is None:
             text = "Суммарный ущерб не рассчитан: финансовые параметры не заданы"
         elif fact.get("mode") == "monte_carlo":
-            text = f"Средний ущерб по итерациям Monte Carlo — {_money(fact['loss_kzt'])}"
+            text = f"Средний ущерб от сценария — {_about(fact['loss_kzt'])}"
         else:
-            text = f"Ущерб при условии, что исходные отказы произошли, — {_money(fact['loss_kzt'])}"
+            money, rounded = _money_short(fact["loss_kzt"])
+            text = (f"Если исходные отказы сценария произойдут, ущерб оценивается {'примерно ' if rounded else ''}в {money}"
+                    " (это расчёт «при условии», а не ожидаемое значение)")
         if fact.get("is_synthetic"):
-            text += " (синтетические параметры)"
+            text += " (параметры синтетические, демонстрационные)"
         if fact.get("loss_kzt") is not None and not fact.get("complete"):
             text += "; расчёт неполный: часть параметров не задана"
         return text + "."
     if template == "financial_typical_and_tail":
         low, high = facts
-        text = f"{FIN_QUANTILE_RU[low['fact_id']]} — {_money(low['value'])}; {FIN_QUANTILE_RU[high['fact_id']]} — {_money(high['value'])}."
-        return text[0].upper() + text[1:]
+        return _join_clauses(_quantile_clause(low["fact_id"][6:].lower(), low["value"], money=True),
+                             _quantile_clause(high["fact_id"][6:].lower(), high["value"], money=True))
     if template == "service_loss":
         fact = facts[0]
         name = fact.get("label") or "Название сервиса недоступно"
         loss_word = "средний ущерб" if fact.get("mode") == "monte_carlo" else "ущерб"
-        parts = [f"{loss_word} {_money(fact.get('loss_kzt'))}"]
+        parts = [f"{loss_word} {_about(fact.get('loss_kzt'))}"]
         if fact.get("downtime_hours") is not None:
             parts.append(f"простой {_fmt(fact['downtime_hours'], 2)} ч")
         if fact.get("rto_breached") is True:
-            parts.append("RTO нарушен")
+            parts.append("превышен допустимый срок восстановления (RTO)")
         if fact.get("unrecovered_to_horizon") is True:
-            parts.append("не восстановлен к концу сценария")
+            parts.append("к концу сценария не восстановлен")
         if fact.get("complete") is False:
             parts.append("часть параметров не задана")
         return f"Сервис «{name}»: {', '.join(parts)}."
@@ -458,36 +524,88 @@ def _render_financial(template: str, facts: list[dict[str, Any]], by_id: dict[st
     raise ValueError(template)
 
 
+def _share_without_impact(share: Any, iterations: Any) -> str:
+    number = _decimal(share)
+    runs = f" (по результатам {_plural_runs(iterations)} расчёта)" if iterations is not None else ""
+    if number is None:
+        return "Доля случаев без последствий неизвестна."
+    exact = _pct(number)
+    if number >= 1:
+        return f"Во всех случаях сбой проходит без последствий{runs}."
+    if number <= 0:
+        return f"В каждом случае сбой приводит к последствиям{runs}."
+    if number < Decimal("0.05"):
+        return f"Сбой почти всегда приводит к последствиям: без них проходит лишь около {exact} случаев{runs}."
+    if number >= Decimal("0.95"):
+        return f"Сбой почти всегда проходит без последствий: около {exact} случаев{runs}."
+    tenths = int((number * 10).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    case = "случае" if tenths == 1 else "случаях"
+    return f"Примерно в {tenths} {case} из 10 ({exact}) сбой проходит без последствий{runs}."
+
+
+_ASSET_END_RU = {
+    "failed": "к концу сценария остаётся в отказе",
+    "degraded": "к концу сценария работает с ограничениями",
+    "recovering": "к концу сценария ещё восстанавливается",
+    "recovered": "к концу сценария восстановлен",
+    "operational": "к концу сценария восстановлен",
+}
+
+
+def _render_asset(fact: dict[str, Any]) -> str:
+    name = fact.get("label") or "Название актива недоступно"
+    criticality = fact.get("criticality")
+    crit = f" ({CRITICALITY_RU.get(criticality, criticality)})" if criticality else ""
+    step = fact.get("first_impact_step")
+    start = ("пострадал с самого начала сценария" if step == 0
+             else "пострадал не сразу, а в ходе сценария" if step is not None else "затронут сценарием")
+    end = _ASSET_END_RU.get(fact.get("final_state"), str(fact.get("final_state")))
+    text = f"Актив «{name}»{crit} {start}, {end}"
+    share = _decimal(fact.get("contribution"))
+    if share is not None and 0 < share <= 1:  # contribution is this asset's share of the whole impact
+        percent = int((share * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        text += f"; на него приходится {'около ' + str(percent) + ' %' if percent else 'менее 1 %'} общей тяжести последствий"
+    return text + "."
+
+
 def render(statement: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
-    """The sentence the user sees: built only from the template and the fact values."""
+    """The sentence the user sees: built only from the template and the fact values. Plain Russian for a
+    business reader (no p90/impact score/Monte Carlo jargon); the raw numbers and fact ids stay in the facts list."""
     facts = [by_id[f] for f in statement["fact_ids"]]
     template = statement["template"]
     if template in FIN_TEMPLATES and template not in TEMPLATES:
         return _render_financial(template, facts, by_id)
     if template == "mode_meaning":
-        return ("Детерминированный расчёт: последствия при условии, что начальные отказы сценария произошли."
+        return ("Расчёт детерминированный: показано, что будет, если начальные отказы сценария действительно произойдут."
                 if facts[0]["value"] == "deterministic" else
-                "Monte Carlo: начальные отказы и распространение разыграны с их вероятностями в каждой итерации.")
+                "Расчёт вероятностный: сценарий многократно проигран с учётом вероятностей отказов, "
+                "поэтому результаты даны как средние значения и доли случаев.")
     if template == "overall_impact":
-        return f"Показатель последствий (impact score): {_fmt(facts[0]['value'])}."
+        mc = (by_id.get("F-MODE") or {}).get("value") == "monte_carlo"
+        lead = "В среднем по всем прогонам общая" if mc else "Общая"
+        return (f"{lead} оценка тяжести последствий — {_score(facts[0]['value'])} по шкале от 0 до 100 "
+                "(0 — последствий нет; шкала условная, удобна для сравнения сценариев).")
     if template == "typical_and_tail":
         low, high = facts
-        return f"{QUANTILE_RU[low['fact_id']].capitalize()} — {_fmt(low['value'])}; {QUANTILE_RU[high['fact_id']]} — {_fmt(high['value'])}."
+        return _join_clauses(_quantile_clause(low["fact_id"][2:].lower(), low["value"], money=False),
+                             _quantile_clause(high["fact_id"][2:].lower(), high["value"], money=False),
+                             " (оценка по шкале от 0 до 100)")
     if template == "low_tail":
-        return f"{QUANTILE_RU[facts[0]['fact_id']].capitalize()} — {_fmt(facts[0]['value'])}."
+        text = _quantile_clause(facts[0]["fact_id"][2:].lower(), facts[0]["value"], money=False)
+        return text[0].upper() + text[1:] + "."
     if template == "no_impact_share":
-        return f"В {_pct(facts[0]['value'])} из {facts[1]['value']} итераций последствий нет."
+        return _share_without_impact(facts[0]["value"], facts[1]["value"])
     if template == "asset_affected":
-        fact = facts[0]
-        name = fact.get("label") or "Название актива недоступно"
-        step = fact.get("first_impact_step")
-        when = f" с шага {step}" if step is not None else ""
-        crit = f" (критичность {fact['criticality']})" if fact.get("criticality") else ""
-        return f"Актив «{name}»{crit}: {STATE_RU.get(fact.get('final_state'), fact.get('final_state'))}{when}, вклад {_fmt(fact.get('contribution'), 3)}."
+        return _render_asset(facts[0])
     if template == "service_affected":
         fact = facts[0]
         name = fact.get("label") or "Название сервиса недоступно"
-        return f"Сервис «{name}»: влияние {_fmt(fact.get('service_impact'), 3)}, доступность {_pct(fact.get('availability'))}."
+        share = _decimal(fact.get("service_impact"))
+        if share is None:
+            return f"Сервис «{name}»: доля времени без доступа неизвестна."
+        percent = share * 100
+        shown = "менее 0,1 %" if 0 < percent < Decimal("0.05") else f"около {_pct(share)}"
+        return f"Сервис «{name}» был недоступен или работал с ограничениями в среднем {shown} времени сценария."
     raise ValueError(template)
 
 

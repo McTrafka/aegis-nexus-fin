@@ -31,13 +31,21 @@ function Result({ data }: { data: ExplanationJobRead }) {
     <div data-testid="explain-result">
       <ol className="summary-list">
         {result.statements.map((s, i) => (
-          <li key={i} data-testid="explain-statement">
-            {s.text} <span className="muted small">{t('sim.xpFactsPrefix')} {s.fact_ids.map((id, j) => <span key={id}>{j ? ', ' : ''}<FactRef id={id} /></span>)}</span>
-          </li>
+          <li key={i} data-testid="explain-statement">{s.text}</li>
         ))}
       </ol>
-      <details className="tech-details" open>
-        <summary>{t('sim.xpFactsSummary')}</summary>
+      {/* Идентификаторы и исходные числа — для аналитика; по умолчанию свёрнуто, чтобы основной текст читался без них. */}
+      <details className="tech-details" data-testid="explain-analyst">
+        <summary>{t('sim.xpAnalystSummary')}</summary>
+        <p className="small muted">{t('sim.xpAnalystHint')}</p>
+        <ul className="plain-list">
+          {result.statements.map((s, i) => (
+            <li key={i} className="small" data-testid="explain-statement-facts">
+              {t('sim.xpStatementFacts', { n: i + 1 })}: {s.fact_ids.map((id, j) => <span key={id}>{j ? ', ' : ''}<FactRef id={id} /></span>)}
+            </li>
+          ))}
+        </ul>
+        <h4 className="small">{t('sim.xpFactsSummary')}</h4>
         <ul className="plain-list">
           {facts.map((f) => (
             <li key={f.fact_id} id={`fact-${f.fact_id}`} data-testid="fact-row"><span className="mono small">{f.fact_id}</span> {factSummary(f)}</li>

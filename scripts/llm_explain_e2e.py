@@ -247,7 +247,7 @@ def chain() -> None:
     fact_ids = {fact["fact_id"] for fact in result["facts"]}
     require(all(set(s["fact_ids"]) <= fact_ids for s in result["statements"]), "every statement refers to facts of the result")
     texts = [s["text"] for s in result["statements"]]
-    require(any(t.startswith("Показатель последствий (impact score): ") for t in texts), "server-rendered impact sentence", texts)
+    require(any("оценка тяжести последствий" in t for t in texts), "server-rendered impact sentence", texts)
     injected = next((f for f in result["facts"] if f.get("label") == INJECTION), None)
     require(injected is not None and injected["kind"] == "asset_impact", "the injected name is the label of an asset fact", injected)
     asset = next((s for s in result["statements"] if s["fact_ids"] == [injected["fact_id"]]), None)

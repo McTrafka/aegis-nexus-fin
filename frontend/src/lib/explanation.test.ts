@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EXPLANATION_MAX_WAIT_MS, explanationEnabled, explanationErrorText, explanationView, factSummary, shouldPoll } from './explanation';
 import { ApiError } from '../api/problem';
+import { setLang, t } from '../i18n/core';
+import { afterEach } from 'vitest';
 
 describe('AI-объяснение: подписи (issue #84)', () => {
   it('включено только при явном enabled из /simulation-capabilities', () => {
@@ -79,5 +81,19 @@ describe('AI-объяснение: жизненный цикл задачи в �
     expect(explanationView({ ...base, enabled: false }).kind).toBe('disabled');
     expect(explanationView({ ...base, jobError: new ApiError(503, { code: 'llm_explain.disabled' }) }).kind).toBe('disabled');
     expect(explanationView({ ...base, jobError: new ApiError(500, {}) }).kind).toBe('failed');
+  });
+});
+
+describe('AI-объяснение: блок «Подробнее для аналитика»', () => {
+  afterEach(() => setLang('ru'));
+
+  it('подписи блока есть на всех языках и не повторяют идентификаторы фактов', () => {
+    const expected = { ru: 'Подробнее для аналитика', en: 'More details for the analyst', kk: 'Талдаушыға арналған толық мәлімет' } as const;
+    for (const lang of ['ru', 'en', 'kk'] as const) {
+      setLang(lang);
+      expect(t('sim.xpAnalystSummary')).toBe(expected[lang]);
+      expect(t('sim.xpAnalystHint').length).toBeGreaterThan(10);
+      expect(t('sim.xpStatementFacts', { n: 2 })).toContain('2');
+    }
   });
 });
