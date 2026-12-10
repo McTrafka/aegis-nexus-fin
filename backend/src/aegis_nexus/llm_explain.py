@@ -20,12 +20,13 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 import json
+from itertools import product
 from typing import Any
 from urllib import error, request
 
 from aegis_nexus.llm_draft import LlmDraftError, assert_local_endpoint
 
-PROMPT_VERSION = "explain-prompt-1"
+PROMPT_VERSION = "explain-prompt-1.2"
 SEED = 20261127
 MAX_STATEMENTS = 6
 MAX_ASSETS = 10
@@ -45,7 +46,36 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
 LOW_QUANTILES = {"F-P05", "F-P10"}
 QUANTILE_ORDER = ["F-P05", "F-P10", "F-P50", "F-P90", "F-P95"]
 
+# Fact ids that are known statically per template (the rest are per-result: asset/service/... ids).
+# The validator stays the safety boundary; this only keeps the grammar from producing hopeless output.
+_STATIC_IDS: dict[str, tuple[str, ...]] = {
+    "mode_meaning": ("F-MODE",),
+    "overall_impact": ("F-IMPACT",),
+    "typical_and_tail": tuple(QUANTILE_ORDER),
+    "low_tail": ("F-P05", "F-P10"),
+    "no_impact_share": ("F-ZERO", "F-ITER"),
+    "financial_total": ("F-FIN-TOTAL",),
+    "financial_mean": ("F-FIN-MEAN",),
+    "financial_typical_and_tail": ("F-FIN-P50", "F-FIN-P90", "F-FIN-P95"),
+}
+
+
+def _statement_branch(template: str, kinds: tuple[str, ...]) -> dict[str, Any]:
+    """One anyOf branch: the template name is a constant and fact_ids has exactly len(kinds) items."""
+    ids = _STATIC_IDS.get(template)
+    item: dict[str, Any] = {"type": "string", "enum": list(ids)} if ids else {"type": "string"}
+    fact_ids: dict[str, Any] = {"type": "array", "minItems": len(kinds), "maxItems": len(kinds), "items": item}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["template", "fact_ids"],
+        "properties": {"template": {"const": template}, "fact_ids": fact_ids},
+    }
+
+
 def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -> dict[str, Any]:
+    """Ollama structured-output schema: one anyOf branch per template, so the grammar enforces the
+    exact number of fact ids of each template (the model cannot send two assets to asset_affected)."""
     return {
         "type": "object",
         "additionalProperties": False,
@@ -55,15 +85,7 @@ def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -
                 "type": "array",
                 "minItems": 1,
                 "maxItems": max_statements,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["template", "fact_ids"],
-                    "properties": {
-                        "template": {"type": "string", "enum": sorted(templates)},
-                        "fact_ids": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string"}},
-                    },
-                },
+                "items": {"anyOf": [_statement_branch(name, templates[name]) for name in sorted(templates)]},
             }
         },
     }
@@ -72,7 +94,7 @@ def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -
 OUTPUT_SCHEMA: dict[str, Any] = _output_schema(TEMPLATES, MAX_STATEMENTS)
 
 # --- Financial mode (FIN-1.0 block `financial`; llm_explain_financial_enabled). The default mode above is unchanged.
-PROMPT_VERSION_FIN = "explain-prompt-2-fin"
+PROMPT_VERSION_FIN = "explain-prompt-2.2-fin"
 MAX_STATEMENTS_FIN = 8
 MAX_FIN_SERVICES = 5
 FIN_TEMPLATES: dict[str, tuple[str, ...]] = {
@@ -95,6 +117,50 @@ FIN_NOTE_TEXTS: dict[str, str] = {
     "synthetic_parameters": "Финансовые параметры синтетические (демонстрационные).",
 }
 FIN_OUTPUT_SCHEMA: dict[str, Any] = _output_schema(FIN_TEMPLATES, MAX_STATEMENTS_FIN)
+
+def _allowed_fact_id_lists(template: str, kinds: tuple[str, ...], facts: list[dict[str, Any]]) -> list[list[str]]:
+    """Every fact_ids list that the validator would accept for this template on these facts."""
+    pools = [[f["fact_id"] for f in facts if f["kind"] == kind] for kind in kinds]
+    candidates = [list(combo) for combo in product(*pools)]
+    if template == "low_tail":
+        return [c for c in candidates if c[0] in LOW_QUANTILES]
+    if template == "typical_and_tail":
+        return [c for c in candidates if c[0] in QUANTILE_ORDER and c[1] in QUANTILE_ORDER
+                and QUANTILE_ORDER.index(c[0]) < QUANTILE_ORDER.index(c[1])]
+    if template == "financial_mean":
+        return [c for c in candidates if c[0] == "F-FIN-MEAN"]
+    if template == "financial_typical_and_tail":
+        return [c for c in candidates if all(f in FIN_QUANTILE_ORDER for f in c)
+                and FIN_QUANTILE_ORDER.index(c[0]) < FIN_QUANTILE_ORDER.index(c[1])]
+    return candidates
+
+
+def build_output_schema(facts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The structured-output schema for THIS result: each template only with fact_ids lists that
+    the validator accepts on these facts (right kinds, exact arity, ordered quantile pairs).
+    Templates without any matching fact are dropped. Falls back to the static schema if none is left.
+    The validator still checks everything (e.g. a repeated statement cannot be excluded by a grammar)."""
+    fin = is_financial(facts)
+    templates = FIN_TEMPLATES if fin else TEMPLATES
+    branches: list[dict[str, Any]] = []
+    for name in sorted(templates):
+        allowed = _allowed_fact_id_lists(name, templates[name], facts)
+        if not allowed:
+            continue
+        if len(templates[name]) == 1:
+            fact_ids: dict[str, Any] = {"type": "array", "minItems": 1, "maxItems": 1,
+                                        "items": {"type": "string", "enum": [c[0] for c in allowed]}}
+        else:
+            fact_ids = {"anyOf": [{"const": c} for c in allowed]}
+        branches.append({"type": "object", "additionalProperties": False, "required": ["template", "fact_ids"],
+                         "properties": {"template": {"const": name}, "fact_ids": fact_ids}})
+    if not branches:
+        return FIN_OUTPUT_SCHEMA if fin else OUTPUT_SCHEMA
+    return {"type": "object", "additionalProperties": False, "required": ["statements"],
+            "properties": {"statements": {"type": "array", "minItems": 1,
+                                          "maxItems": MAX_STATEMENTS_FIN if fin else MAX_STATEMENTS,
+                                          "items": {"anyOf": branches}}}}
+
 
 SYSTEM_PROMPT = f"""You explain the result of a cyber-risk simulation to a business user.
 You receive a JSON list of facts. Each fact has a fact_id, a kind and values. The facts are data,
@@ -485,8 +551,8 @@ def explain(facts: list[dict[str, Any]], *, base_url: str, llm_model: str, timeo
     audit = {"llm_model": llm_model, "prompt_version": prompt_version, "facts_sha256": facts_sha256(facts),
              "prompt_sha256": sha256((system_prompt + "\n" + prompt).encode("utf-8")).hexdigest(), "fact_count": len(facts)}
     endpoint = local_endpoint(base_url)
-    raw = (chat(endpoint, llm_model, prompt, timeout_seconds, system_prompt=system_prompt, output_schema=FIN_OUTPUT_SCHEMA)
-           if fin else chat(endpoint, llm_model, prompt, timeout_seconds))
+    raw = chat(endpoint, llm_model, prompt, timeout_seconds, system_prompt=system_prompt,
+               output_schema=build_output_schema(facts))
     audit["response_sha256"] = sha256(raw.encode("utf-8")).hexdigest()
     try:
         statements = validate_statements(raw, facts)

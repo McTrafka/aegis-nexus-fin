@@ -33,7 +33,7 @@ test('after an API restart the lost job is reported and a new request succeeds',
     return json(route, {
       job_id: job, run_id: B, status: 'succeeded', ai_generated: true, created_at: T0, finished_at: T0,
       result: {
-        ai_generated: true, verified: false, llm_model: 'local', prompt_version: 'explain-prompt-1', facts_sha256: 'a'.repeat(64),
+        ai_generated: true, verified: false, llm_model: 'local', prompt_version: 'explain-prompt-1.2', facts_sha256: 'a'.repeat(64),
         facts: [{ fact_id: 'F-IMPACT', kind: 'impact_score', value: '80.000000' }],
         statements: [{ template: 'overall_impact', fact_ids: ['F-IMPACT'], text: 'Показатель последствий (impact score): 80.' }],
       },
