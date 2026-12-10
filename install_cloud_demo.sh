@@ -1186,7 +1186,7 @@ step_certificate() {
     fi
     [[ -f "$(cert_file)" ]] || fail "no certificate in $(TLS_DIR)/current after certbot"
     # certbot exits 0 even when its deploy hook fails (it only warns), so check the active pair itself.
-    local recovery="see the 'deploy-hook:' lines above (certbot also logs to $LETSENCRYPT_DIR/../log/letsencrypt/letsencrypt.log); the previous pair stays active; fix the cause and run the installer with --issue-certificate again (README_DEPLOY_CLOUD_DEMO.md, errors section)"
+    local recovery="see the 'deploy-hook:' lines above (certbot also logs to /var/log/letsencrypt/letsencrypt.log); the previous pair stays active; fix the cause and run the installer with --issue-certificate again (README_DEPLOY_CLOUD_DEMO.md, errors section)"
     if [[ -f "$live/fullchain.pem" ]] && ! cmp -s "$live/fullchain.pem" "$(cert_file)"; then
         fail "the deploy hook did not install the certificate that certbot holds in $live: the active pair in $(TLS_DIR)/current differs from it; $recovery"
     fi

@@ -92,12 +92,17 @@ selinux_relabel "$staging"
 mv -T "$staging" "$DEST/versions/$id"
 staging=""
 
-# Point a symlink NAME at TARGET with one rename(2).
+# Point a symlink NAME at TARGET with one rename(2). With "best-effort" a relabel failure is only
+# logged: a rollback must always switch back, and "previous" is switched after the new pair is live.
 switch_link() {
-    local name="$1" target="$2"
+    local name="$1" target="$2" mode="${3:-strict}"
     ln -sfn "$target" "$DEST/.$name.new"
     chown -h "$EDGE_UID:$EDGE_GID" "$DEST/.$name.new"
-    selinux_relabel "$DEST/.$name.new"
+    if [[ "$mode" == best-effort ]]; then
+        ( selinux_relabel "$DEST/.$name.new" ) || log "warning: could not copy the SELinux context to $name; run: chcon -R -h --reference=$DEST $DEST"
+    else
+        selinux_relabel "$DEST/.$name.new"
+    fi
     mv -Tf "$DEST/.$name.new" "$DEST/$name"
 }
 
@@ -109,7 +114,7 @@ edge_running() {
 rollback() {
     local reason="$1"
     if [[ -n "$old_target" ]]; then
-        switch_link current "$old_target"
+        switch_link current "$old_target" best-effort
         if edge_running; then "$DOCKER" exec "$EDGE_CONTAINER" nginx -s reload >/dev/null 2>&1 || true; fi
         log "rolled back to ${old_target#versions/}"
     else
@@ -134,7 +139,7 @@ fi
 
 # ------------------------------------------------------------ 4. keep the previous version, prune the rest
 if [[ -n "$old_target" ]]; then
-    switch_link previous "$old_target"
+    switch_link previous "$old_target" best-effort
 fi
 keep_previous="$(readlink "$DEST/previous" 2>/dev/null || true)"
 for dir in "$DEST"/versions/*/; do
