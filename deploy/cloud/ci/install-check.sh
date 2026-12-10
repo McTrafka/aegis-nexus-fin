@@ -127,7 +127,7 @@ expect "secrets: owners and modes" "0:0 600 10001:10001 400 10001:10001 400" \
     "$(stat -c '%u:%g %a' /opt/aegis-nexus/secrets/postgres_admin_password /opt/aegis-nexus/secrets/app_db_password /opt/aegis-nexus/secrets/ml_fingerprint_key | xargs)"
 
 expect "release tree: every tracked file is world-readable and every directory world-searchable (non-root users read COPY sources)" "" \
-    "$(git -C /opt/aegis-nexus ls-files -z | xargs -0 stat -c '%a' | awk '$1 !~ /[4567]$/' | sort -u | xargs)$(find /opt/aegis-nexus -path /opt/aegis-nexus/.git -prune -o -path /opt/aegis-nexus/secrets -prune -o -path /opt/aegis-nexus/import -prune -o -type d ! -perm -o=rx -print | xargs)"
+    "$(cd /opt/aegis-nexus && git ls-files -z | xargs -0 stat -c '%a %n' | awk '$1 !~ /[4567]$/' | head -5 | xargs)$(find /opt/aegis-nexus -path /opt/aegis-nexus/.git -prune -o -path /opt/aegis-nexus/secrets -prune -o -path /opt/aegis-nexus/import -prune -o -type d ! -perm -o=rx -exec printf '%s ' {} +)"
 expect ".env 0600, secrets/ 0700 (not widened by the release tree umask)" "600 700" \
     "$(stat -c '%a' /opt/aegis-nexus/.env /opt/aegis-nexus/secrets | xargs)"
 expect "frontend image: the nginx template is readable by the non-root nginx user (uid 101)" "readable" \
