@@ -1894,6 +1894,7 @@ def firewall_changes(host: Host) -> list[str]:
 
 def test_upgrade_preflight_and_dry_run_change_nothing(stand: Host) -> None:
     before, mutating = stand.snapshot(), stand.mutating_docker_calls()
+    systemctl_before = stand.calls("systemctl")
     done = upgrade(stand, "--preflight")
     assert done.returncode == 0, done.output
     assert "installation state: upgrade" in done.output
@@ -1908,7 +1909,7 @@ def test_upgrade_preflight_and_dry_run_change_nothing(stand: Host) -> None:
         assert part in plan.output, part
     assert stand.snapshot() == before and stand.mutating_docker_calls() == mutating
     assert stand.calls("backup-stub") == [] and head_of(stand) == stand.repo.base
-    assert not [c for c in stand.calls("systemctl") if "restart" in c or "daemon-reload" in c]
+    assert stand.calls("systemctl") == systemctl_before
     assert "upgrade_started" not in stand.install_state()
 
 
@@ -1976,7 +1977,7 @@ def test_upgrade_keeps_worker_training_and_llm_and_updates_their_images(old_stan
     assert old_stand.run("--enable-training", **env).returncode == 0
     old_stand.repo.advance(old_stand.repo.target)
     old_api = old_stand.fake_state()["containers"]["aegis-api"]["image"]
-    dotenv, calls = (old_stand.project / ".env").read_bytes(), len(old_stand.calls())
+    dotenv, calls = (old_stand.project / ".env").read_bytes(), len(old_stand.calls("docker compose"))
     done = upgrade(old_stand)
     assert done.returncode == 0, done.output[-5000:]
     assert "the v14_6b security checks (ml_training_run = 0) are skipped" in done.output
