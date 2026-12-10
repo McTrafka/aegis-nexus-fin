@@ -120,8 +120,8 @@ export function ContourSwitch({ current }: { current: Contour }) {
 function Breadcrumbs() {
   const { pathname } = useLocation();
   const { can } = useAuth();
-  // список запусков живёт в консоли: ссылка на него — только если роли консоль и журнал доступны
-  const runsHref = consoleAvailable(can) && can('GET /api/v1/simulation-runs') ? ROUTES.runs : null;
+  // история запусков есть в рабочей панели: ссылка на неё — только если роли доступен журнал запусков
+  const runsHref = can('GET /api/v1/simulation-runs') ? ROUTES.workspaceRuns : null;
   const crumbs = breadcrumbs(pathname, { runsHref });
   if (!crumbs.length) return null;
   return (

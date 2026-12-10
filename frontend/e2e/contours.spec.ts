@@ -214,8 +214,8 @@ for (const vp of [
       expect(overflow, url).toBeLessThanOrEqual(0);
       const nav = url === '/workspace' ? wsNav(pg) : consoleNav(pg);
       const items = [...(await switcher(pg).getByRole('link').all()), ...(await nav.getByRole('link').all())];
-      // рабочая панель: переключатель (2) + Обзор, Инфраструктура, Новый запуск, Риски
-      expect(items.length).toBe(url === '/workspace' ? 6 : 7);
+      // рабочая панель: переключатель (2) + Обзор, Инфраструктура, Новый запуск, История запусков, Риски
+      expect(items.length).toBe(7);
       for (const l of items) {
         await l.scrollIntoViewIfNeeded();
         await expect(l).toBeInViewport();
