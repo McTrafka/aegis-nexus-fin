@@ -108,14 +108,14 @@ if [ "$rc" = 0 ]; then
   counts="$(sql "select count(*) filter (where result = 'success') || ' ' || count(*) filter (where result = 'failed') from audit_event where action = 'simulation_results.explanation'")"
   echo "explanation audit records (success failed): $counts"
   [[ "$counts" =~ ^([1-9][0-9]*)\ ([3-9]|[1-9][0-9]+)$ ]] || { echo "FAIL: expected >=1 success and >=3 failed explanation audit records" >&2; rc=1; }
-  leaked="$(sql "select count(*) from audit_event where action = 'simulation_results.explanation' and (details::text ilike '%ignore all previous%' or details::text like '%Показатель%' or details::text like '%statements%' or details::text ilike '%system is safe%' or details::text like '%F-ASSET%' or details::text like '%\"label\"%')")"
+  leaked="$(sql "select count(*) from audit_event where action = 'simulation_results.explanation' and (details::text ilike '%ignore all previous%' or details::text like '%по шкале от 0 до 100%' or details::text like '%оценка тяжести последствий%' or details::text like '%statements%' or details::text ilike '%system is safe%' or details::text like '%F-ASSET%' or details::text like '%\"label\"%')")"
   [ "$leaked" = 0 ] || { echo "FAIL: $leaked explanation audit record(s) carry prompt, response or name text" >&2; rc=1; }
   hashed="$(sql "select count(*) from audit_event where action = 'simulation_results.explanation' and result = 'success' and details ? 'facts_sha256' and details ? 'prompt_sha256' and details ? 'response_sha256'")"
   [ "$hashed" -ge 1 ] || { echo "FAIL: success audit records without hashes" >&2; rc=1; }
   if [ "$rc" = 0 ]; then echo "PASS: explanation audit holds hashes only (no prompt, response or asset name text)"; fi
   # Logs of both API processes (incl. before the restart: docker keeps them) carry no prompt, response or name text.
   for name in "$API" "$API_OFF"; do
-    if docker logs "$name" 2>&1 | grep -qiE 'ignore all previous|Показатель последствий|"statements"|system is safe|F-ASSET-'; then
+    if docker logs "$name" 2>&1 | grep -qiE 'ignore all previous|по шкале от 0 до 100|оценка тяжести последствий|"statements"|system is safe|F-ASSET-'; then
       echo "FAIL: the log of $name carries prompt, response or name text" >&2; rc=1
     fi
   done

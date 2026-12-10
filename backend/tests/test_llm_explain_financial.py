@@ -150,7 +150,7 @@ def test_render_deterministic_templates_exact_strings() -> None:
     facts = fin_facts(det_doc())
     assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == (
         "Если исходные отказы сценария произойдут, ущерб оценивается примерно в 9,4 млн ₸ "
-        "(это расчёт «при условии», а не ожидаемое значение) (параметры синтетические, демонстрационные); "
+        "(это расчёт «при условии», а не ожидаемое значение; параметры синтетические, демонстрационные); "
         "расчёт неполный: часть параметров не задана.")
     assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == (
         "Сервис «Card payments»: ущерб около 9,3 млн ₸, простой 1,5 ч, превышен допустимый срок восстановления (RTO).")
@@ -167,7 +167,7 @@ def test_render_monte_carlo_templates_exact_strings() -> None:
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P50", "F-FIN-P95"]) == (
         "В типичном случае ущерб — 4,5 млн ₸; лишь примерно в 1 случае из 20 ущерб превышает 12 млн ₸.")
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P90", "F-FIN-P95"]) == (
-        "В 9 случаях из 10 ущерб не превышает примерно 9 млн ₸; лишь примерно в 1 случае из 20 ущерб превышает 12 млн ₸.")
+        "В 9 случаях из 10 ущерб не превышает 9,1 млн ₸; лишь примерно в 1 случае из 20 ущерб превышает 12 млн ₸.")
     assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: средний ущерб 4 млн ₸."
 
 

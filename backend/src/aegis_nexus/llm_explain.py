@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from itertools import product
@@ -391,7 +391,7 @@ def _fmt(value: Any, digits: int = 2) -> str:
     number = _decimal(value)
     if number is None:
         return "нет данных"
-    text = f"{number:.{digits}f}".rstrip("0").rstrip(".")
+    text = f"{number.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP):f}".rstrip("0").rstrip(".")
     return text.replace(".", ",") if text not in ("", "-0") else "0"
 
 
@@ -415,64 +415,77 @@ def _plural_runs(count: Any) -> str:
     return f"{n} {word}"
 
 
-def _money_short(value: Any) -> tuple[str, bool]:
-    """Money for a manager: rounded to ~2 significant digits ('3,8 млн ₸'). Returns (text, is_rounded)."""
+def _money_short(value: Any, mode: str = "nearest") -> tuple[str, bool]:
+    """Money for a manager: rounded to ~2 significant digits ('3,8 млн ₸'). Returns (text, is_rounded).
+    mode: 'nearest', 'down' (lower bounds, 'превышает') or 'up' (upper bounds, 'не превышает'), so a rounded bound stays true."""
     number = _decimal(value)
     if number is None:
         return "нет данных", False
     sign = "-" if number < 0 else ""
     amount = abs(number)
+    rounding = {"nearest": ROUND_HALF_UP, "down": ROUND_FLOOR, "up": ROUND_CEILING}[mode]
+    if Decimal(0) < amount < 1:
+        if mode == "down":
+            return f"0{NBSP}₸", True
+        if mode == "up":
+            return f"1{NBSP}₸", True
+        return f"менее 1{NBSP}₸", True
     for scale, unit, upper in ((Decimal(10) ** 9, "млрд", ""), (Decimal(10) ** 6, "млн", "млрд"), (Decimal(10) ** 3, "тыс.", "млн")):
         if amount >= scale:
             scaled = amount / scale
             digits = Decimal("0.1") if scaled < 10 else Decimal("1")
-            rounded = scaled.quantize(digits, rounding=ROUND_HALF_UP)
+            rounded = scaled.quantize(digits, rounding=rounding)
             if rounded >= 1000 and upper:  # 999.6 thousand is shown as 1 million
                 return f"{sign}1{NBSP}{upper}{NBSP}₸", True
             text = f"{rounded:f}".rstrip("0").rstrip(".") if "." in f"{rounded:f}" else f"{rounded:f}"
             return f"{sign}{text.replace('.', ',')}{NBSP}{unit}{NBSP}₸", rounded * scale != amount
-    return f"{sign}{int(amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}".replace(",", NBSP) + f"{NBSP}₸", amount != amount.to_integral_value()
+    whole = amount.quantize(Decimal("1"), rounding=rounding)
+    return f"{sign}{int(whole):,}".replace(",", NBSP) + f"{NBSP}₸", whole != amount
 
 
 def _about(value: Any, word: str = "около") -> str:
     text, rounded = _money_short(value)
-    return f"{word} {text}" if rounded else text
+    return f"{word} {text}" if rounded and not text.startswith("менее") else text
 
 
-def _score(value: Any) -> str:
-    """The 0-100 impact score, rounded for reading."""
+def _score(value: Any, mode: str = "nearest") -> str:
+    """The 0-100 impact score, rounded for reading; mode as in _money_short (bounds are rounded the safe way)."""
     number = _decimal(value)
     if number is None:
         return "нет данных"
     if number == 0:
         return "0"
+    rounding = {"nearest": ROUND_HALF_UP, "down": ROUND_FLOOR, "up": ROUND_CEILING}[mode]
     digits = 0 if abs(number) >= 10 else 1 if abs(number) >= 1 else 2
-    shown = f"{number.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP):f}"
+    shown = f"{number.quantize(Decimal(1).scaleb(-digits), rounding=rounding):f}"
     if Decimal(shown) == 0:
-        return "меньше 0,01"
+        return "0" if mode == "down" else "меньше 0,01"
     return shown.replace(".", ",")
 
 
-# quantile -> (clause when the quantile is 0, clause for a positive quantile)
+# quantile -> (clause when the quantile is 0, clause for a positive quantile, how its number is rounded)
 _QUANTILE_PHRASE = {
-    "p05": ("не менее чем в 1 случае из 20 {zero}", "почти всегда (в 19 случаях из 20) {noun} не ниже {v}"),
-    "p10": ("не менее чем в 1 случае из 10 {zero}", "не менее чем в 9 случаях из 10 {noun} не ниже {v}"),
-    "p50": ("не менее чем в половине случаев {zero}", "в типичном случае {noun} — {v}"),
-    "p90": ("не менее чем в 9 случаях из 10 {zero}", "в 9 случаях из 10 {noun} не превышает {v}"),
-    "p95": ("не менее чем в 19 случаях из 20 {zero}", "лишь примерно в 1 случае из 20 {noun} превышает {v}"),
+    "p05": ("не менее чем в 1 случае из 20 {zero}", "почти всегда (в 19 случаях из 20) {noun} не ниже {v}", "down"),
+    "p10": ("не менее чем в 1 случае из 10 {zero}", "не менее чем в 9 случаях из 10 {noun} не ниже {v}", "down"),
+    "p50": ("не менее чем в половине случаев {zero}", "в типичном случае {noun} — {v}", "nearest"),
+    "p90": ("не менее чем в 9 случаях из 10 {zero}", "в 9 случаях из 10 {noun} не превышает {v}", "up"),
+    "p95": ("не менее чем в 19 случаях из 20 {zero}", "лишь примерно в 1 случае из 20 {noun} превышает {v}", "down"),
 }
 
 
 def _quantile_clause(name: str, value: Any, *, money: bool) -> str:
-    """One plain clause for a quantile fact; a quantile of 0 means 'at least that share of runs has no impact'."""
+    """One plain clause for a quantile fact; a quantile of 0 means 'at least that share of runs has no impact'.
+    A lower bound is rounded down and an upper bound up, so the stated bound is never wrong."""
     number = _decimal(value)
     if number is None:
         return "нет данных"
-    zero, nonzero = _QUANTILE_PHRASE[name]
+    zero, nonzero, mode = _QUANTILE_PHRASE[name]
     if number == 0:
-        return zero.format(zero="ущерба нет" if money else "сбой проходит без последствий")
-    word = "около" if name == "p50" else "примерно"
-    shown = _about(number, word) if money else (f"около {_score(number)}" if name == "p50" else _score(number))
+        return zero.format(zero="ущерба нет" if money else "сценарий проходит без последствий")
+    if money:
+        shown = _about(number, "около") if mode == "nearest" else _money_short(number, mode)[0]
+    else:
+        shown = f"около {_score(number)}" if mode == "nearest" else _score(number, mode)
     return nonzero.format(noun="ущерб" if money else "оценка последствий", v=shown)
 
 
@@ -488,16 +501,20 @@ def _render_financial(template: str, facts: list[dict[str, Any]], by_id: dict[st
         return f"Средний ущерб{count} — {_about(facts[0]['value'])}."
     if template == "financial_total":
         fact = facts[0]
+        synthetic = "параметры синтетические, демонстрационные" if fact.get("is_synthetic") else ""
         if fact.get("loss_kzt") is None:
             text = "Суммарный ущерб не рассчитан: финансовые параметры не заданы"
+            notes = [synthetic] if synthetic else []
         elif fact.get("mode") == "monte_carlo":
             text = f"Средний ущерб от сценария — {_about(fact['loss_kzt'])}"
+            notes = [synthetic] if synthetic else []
         else:
             money, rounded = _money_short(fact["loss_kzt"])
-            text = (f"Если исходные отказы сценария произойдут, ущерб оценивается {'примерно ' if rounded else ''}в {money}"
-                    " (это расчёт «при условии», а не ожидаемое значение)")
-        if fact.get("is_synthetic"):
-            text += " (параметры синтетические, демонстрационные)"
+            approx = "примерно " if rounded and not money.startswith("менее") else ""
+            text = f"Если исходные отказы сценария произойдут, ущерб оценивается {approx}в {money}"
+            notes = ["это расчёт «при условии», а не ожидаемое значение"] + ([synthetic] if synthetic else [])
+        if notes:
+            text += f" ({'; '.join(notes)})"
         if fact.get("loss_kzt") is not None and not fact.get("complete"):
             text += "; расчёт неполный: часть параметров не задана"
         return text + "."
@@ -531,16 +548,18 @@ def _share_without_impact(share: Any, iterations: Any) -> str:
         return "Доля случаев без последствий неизвестна."
     exact = _pct(number)
     if number >= 1:
-        return f"Во всех случаях сбой проходит без последствий{runs}."
+        return f"Во всех случаях сценарий проходит без последствий{runs}."
     if number <= 0:
-        return f"В каждом случае сбой приводит к последствиям{runs}."
+        return f"В каждом случае сценарий приводит к последствиям{runs}."
     if number < Decimal("0.05"):
-        return f"Сбой почти всегда приводит к последствиям: без них проходит лишь около {exact} случаев{runs}."
+        small = "менее 0,1 %" if number < Decimal("0.0005") else f"около {exact}"
+        return f"Сценарий почти всегда приводит к последствиям: без них проходит {small} случаев{runs}."
     if number >= Decimal("0.95"):
-        return f"Сбой почти всегда проходит без последствий: около {exact} случаев{runs}."
+        big = "более 99,9 %" if number >= Decimal("0.9995") else f"около {exact}"
+        return f"Сценарий почти всегда проходит без последствий: {big} случаев{runs}."
     tenths = int((number * 10).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     case = "случае" if tenths == 1 else "случаях"
-    return f"Примерно в {tenths} {case} из 10 ({exact}) сбой проходит без последствий{runs}."
+    return f"Примерно в {tenths} {case} из 10 ({exact}) сценарий проходит без последствий{runs}."
 
 
 _ASSET_END_RU = {
@@ -552,7 +571,7 @@ _ASSET_END_RU = {
 }
 
 
-def _render_asset(fact: dict[str, Any]) -> str:
+def _render_asset(fact: dict[str, Any], *, typical_run: bool = False) -> str:
     name = fact.get("label") or "Название актива недоступно"
     criticality = fact.get("criticality")
     crit = f" ({CRITICALITY_RU.get(criticality, criticality)})" if criticality else ""
@@ -560,7 +579,9 @@ def _render_asset(fact: dict[str, Any]) -> str:
     start = ("пострадал с самого начала сценария" if step == 0
              else "пострадал не сразу, а в ходе сценария" if step is not None else "затронут сценарием")
     end = _ASSET_END_RU.get(fact.get("final_state"), str(fact.get("final_state")))
-    text = f"Актив «{name}»{crit} {start}, {end}"
+    # Monte Carlo: state and first impact step come from the representative run nearest to the median, not from all runs
+    scope = " в типичном прогоне" if typical_run else ""
+    text = f"Актив «{name}»{crit}{scope} {start}, {end}"
     share = _decimal(fact.get("contribution"))
     if share is not None and 0 < share <= 1:  # contribution is this asset's share of the whole impact
         percent = int((share * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
@@ -596,16 +617,16 @@ def render(statement: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
     if template == "no_impact_share":
         return _share_without_impact(facts[0]["value"], facts[1]["value"])
     if template == "asset_affected":
-        return _render_asset(facts[0])
+        return _render_asset(facts[0], typical_run=(by_id.get("F-MODE") or {}).get("value") == "monte_carlo")
     if template == "service_affected":
         fact = facts[0]
         name = fact.get("label") or "Название сервиса недоступно"
-        share = _decimal(fact.get("service_impact"))
+        share = _decimal(fact.get("service_impact"))  # = 1 - availability: an average loss of availability, not a share of time
         if share is None:
-            return f"Сервис «{name}»: доля времени без доступа неизвестна."
-        percent = share * 100
-        shown = "менее 0,1 %" if 0 < percent < Decimal("0.05") else f"около {_pct(share)}"
-        return f"Сервис «{name}» был недоступен или работал с ограничениями в среднем {shown} времени сценария."
+            return f"Сервис «{name}»: потеря доступности неизвестна."
+        shown = "менее чем на 0,1 %" if 0 < share * 100 < Decimal("0.05") else f"примерно на {_pct(share)}"
+        return (f"Доступность сервиса «{name}» в среднем снижалась {shown}"
+                " (частичные отказы учитываются как частичная потеря доступности).")
     raise ValueError(template)
 
 

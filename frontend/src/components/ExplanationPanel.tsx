@@ -45,7 +45,7 @@ function Result({ data }: { data: ExplanationJobRead }) {
             </li>
           ))}
         </ul>
-        <h4 className="small">{t('sim.xpFactsSummary')}</h4>
+        <p className="small"><strong>{t('sim.xpFactsSummary')}</strong></p>
         <ul className="plain-list">
           {facts.map((f) => (
             <li key={f.fact_id} id={`fact-${f.fact_id}`} data-testid="fact-row"><span className="mono small">{f.fact_id}</span> {factSummary(f)}</li>
