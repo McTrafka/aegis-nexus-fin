@@ -77,10 +77,10 @@ def test_disabled_or_missing_block_is_byte_identical_to_before() -> None:
         doc = {**DOCUMENT, "financial": None} if block is None else dict(DOCUMENT)
         assert build_facts(doc, NAMES, SERVICES, financial_enabled=True) == classic
     assert not any(f["fact_id"].startswith("F-FIN") for f in classic)
-    assert le.PROMPT_VERSION == "explain-prompt-1"
-    assert le.prompt_version_for(classic) == "explain-prompt-1"
+    assert le.PROMPT_VERSION == "explain-prompt-1.1"
+    assert le.prompt_version_for(classic) == "explain-prompt-1.1"
     assert "financial" not in le.SYSTEM_PROMPT and "financial_total" not in json.dumps(le.OUTPUT_SCHEMA)
-    assert le.OUTPUT_SCHEMA["properties"]["statements"]["items"]["properties"]["template"]["enum"] == sorted(le.TEMPLATES)
+    assert sorted(b["properties"]["template"]["const"] for b in le.OUTPUT_SCHEMA["properties"]["statements"]["items"]["anyOf"]) == sorted(le.TEMPLATES)
     assert le.OUTPUT_SCHEMA["properties"]["statements"]["maxItems"] == le.MAX_STATEMENTS == 6
     # classic mode rejects financial templates
     assert reject(classic, answer(("financial_note", ["F-MODE"]))) == "llm_explain.invalid_statement"
@@ -95,7 +95,7 @@ def test_classic_audit_and_result_keep_prompt_version_1() -> None:
 
     out = explain(build_facts(DOCUMENT, NAMES, SERVICES), base_url="http://ollama:11434", llm_model="m", timeout_seconds=5, chat=chat)
     assert calls == [{}]
-    assert out.audit["prompt_version"] == out.result["prompt_version"] == "explain-prompt-1"
+    assert out.audit["prompt_version"] == out.result["prompt_version"] == "explain-prompt-1.1"
 
 
 # ------------------------------------------------------------------------------------------ facts
@@ -111,7 +111,7 @@ def test_deterministic_financial_facts() -> None:
     assert index["F-FIN-SERVICE-01"]["loss_kzt"] == "9250000.00" and index["F-FIN-SERVICE-01"]["label"] == "Card payments"
     assert index["F-FIN-SERVICE-02"]["label"] == SECRET
     assert index["F-FIN-SERVICE-01"]["kind"] == "service_loss"
-    assert le.prompt_version_for(facts) == "explain-prompt-2-fin"
+    assert le.prompt_version_for(facts) == "explain-prompt-2.1-fin"
 
 
 def test_monte_carlo_financial_facts_and_service_cap() -> None:
@@ -186,10 +186,10 @@ def test_valid_financial_answer_and_audit_prompt_version() -> None:
                       ("mode_meaning", ["F-MODE"]))
 
     out = explain(fin_facts(mc_doc()), base_url="http://ollama:11434", llm_model="m", timeout_seconds=5, chat=chat)
-    assert out.audit["prompt_version"] == out.result["prompt_version"] == "explain-prompt-2-fin"
+    assert out.audit["prompt_version"] == out.result["prompt_version"] == "explain-prompt-2.1-fin"
     assert seen["system_prompt"] == le.SYSTEM_PROMPT_FIN and seen["output_schema"] == le.FIN_OUTPUT_SCHEMA
     assert le.SYSTEM_PROMPT_FIN != le.SYSTEM_PROMPT
-    enum = le.FIN_OUTPUT_SCHEMA["properties"]["statements"]["items"]["properties"]["template"]["enum"]
+    enum = [b["properties"]["template"]["const"] for b in le.FIN_OUTPUT_SCHEMA["properties"]["statements"]["items"]["anyOf"]]
     assert {"financial_total", "financial_typical_and_tail", "service_loss", "financial_note"} <= set(enum)
     assert [s["template"] for s in out.result["statements"]][:2] == ["financial_total", "financial_typical_and_tail"]
     assert out.result["statements"][3]["text"] == le.FIN_NOTE_TEXTS["data_loss_not_calculated"]
@@ -237,7 +237,7 @@ def test_router_models_accept_financial_result_without_error() -> None:
         out = explain(facts, base_url="http://ollama:11434", llm_model="m", timeout_seconds=5,
                       chat=lambda *a, _s=statements, **k: answer(*_s))
         parsed = ExplanationResult(**out.result)
-        assert parsed.prompt_version == "explain-prompt-2-fin" and len(parsed.facts) == len(facts)
+        assert parsed.prompt_version == "explain-prompt-2.1-fin" and len(parsed.facts) == len(facts)
 
 
 # ------------------------------------------------------------------------------------------ review fixes

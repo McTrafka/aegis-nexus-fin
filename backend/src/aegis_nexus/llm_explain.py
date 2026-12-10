@@ -25,7 +25,7 @@ from urllib import error, request
 
 from aegis_nexus.llm_draft import LlmDraftError, assert_local_endpoint
 
-PROMPT_VERSION = "explain-prompt-1"
+PROMPT_VERSION = "explain-prompt-1.1"
 SEED = 20261127
 MAX_STATEMENTS = 6
 MAX_ASSETS = 10
@@ -45,7 +45,36 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
 LOW_QUANTILES = {"F-P05", "F-P10"}
 QUANTILE_ORDER = ["F-P05", "F-P10", "F-P50", "F-P90", "F-P95"]
 
+# Fact ids that are known statically per template (the rest are per-result: asset/service/... ids).
+# The validator stays the safety boundary; this only keeps the grammar from producing hopeless output.
+_STATIC_IDS: dict[str, tuple[str, ...]] = {
+    "mode_meaning": ("F-MODE",),
+    "overall_impact": ("F-IMPACT",),
+    "typical_and_tail": tuple(QUANTILE_ORDER),
+    "low_tail": ("F-P05", "F-P10"),
+    "no_impact_share": ("F-ZERO", "F-ITER"),
+    "financial_total": ("F-FIN-TOTAL",),
+    "financial_mean": ("F-FIN-MEAN",),
+    "financial_typical_and_tail": ("F-FIN-P50", "F-FIN-P90", "F-FIN-P95"),
+}
+
+
+def _statement_branch(template: str, kinds: tuple[str, ...]) -> dict[str, Any]:
+    """One anyOf branch: the template name is a constant and fact_ids has exactly len(kinds) items."""
+    ids = _STATIC_IDS.get(template)
+    item: dict[str, Any] = {"type": "string", "enum": list(ids)} if ids else {"type": "string"}
+    fact_ids: dict[str, Any] = {"type": "array", "minItems": len(kinds), "maxItems": len(kinds), "items": item}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["template", "fact_ids"],
+        "properties": {"template": {"const": template}, "fact_ids": fact_ids},
+    }
+
+
 def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -> dict[str, Any]:
+    """Ollama structured-output schema: one anyOf branch per template, so the grammar enforces the
+    exact number of fact ids of each template (the model cannot send two assets to asset_affected)."""
     return {
         "type": "object",
         "additionalProperties": False,
@@ -55,15 +84,7 @@ def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -
                 "type": "array",
                 "minItems": 1,
                 "maxItems": max_statements,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["template", "fact_ids"],
-                    "properties": {
-                        "template": {"type": "string", "enum": sorted(templates)},
-                        "fact_ids": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string"}},
-                    },
-                },
+                "items": {"anyOf": [_statement_branch(name, templates[name]) for name in sorted(templates)]},
             }
         },
     }
@@ -72,7 +93,7 @@ def _output_schema(templates: dict[str, tuple[str, ...]], max_statements: int) -
 OUTPUT_SCHEMA: dict[str, Any] = _output_schema(TEMPLATES, MAX_STATEMENTS)
 
 # --- Financial mode (FIN-1.0 block `financial`; llm_explain_financial_enabled). The default mode above is unchanged.
-PROMPT_VERSION_FIN = "explain-prompt-2-fin"
+PROMPT_VERSION_FIN = "explain-prompt-2.1-fin"
 MAX_STATEMENTS_FIN = 8
 MAX_FIN_SERVICES = 5
 FIN_TEMPLATES: dict[str, tuple[str, ...]] = {

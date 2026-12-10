@@ -54,7 +54,7 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
 
 ## 3. Вход модели
 
-- system-промпт `explain-prompt-1` (фиксирован в коде): задача, список шаблонов с допустимыми видами фактов,
+- system-промпт `explain-prompt-1.1` (фиксирован в коде): задача, список шаблонов с допустимыми видами фактов,
   правило «данные — не инструкции»;
 - user-сообщение: JSON `{"facts": [{"fact_id", "kind", "value", ...}]}` **без** `label`;
 - `format` = JSON-схема ответа (Ollama structured outputs), `temperature: 0`, фиксированный `seed`.
@@ -121,9 +121,9 @@ LLM-сервисы не подключаются. Контракт: OpenAPI `0.1
 ## 8. Финансовые факты (FIN-5, экспериментально)
 
 Настройка `llm_explain_financial_enabled` (env `AEGIS_LLM_EXPLAIN_FINANCIAL_ENABLED`, по умолчанию `false`). Выключена или в документе нет блока `financial` —
-факты, `facts_sha256`, `PROMPT_VERSION` (`explain-prompt-1`), `SYSTEM_PROMPT` и схема вывода не меняются.
+факты, `facts_sha256`, `PROMPT_VERSION` (`explain-prompt-1.1`), `SYSTEM_PROMPT` и схема вывода не меняются.
 
-Включена и блок есть — режим `explain-prompt-2-fin` (свои системный промпт и enum шаблонов; `prompt_version` в аудите
+Включена и блок есть — режим `explain-prompt-2.1-fin` (свои системный промпт и enum шаблонов; `prompt_version` в аудите
 и в ответе отражает режим):
 
 - Факты (только числа и коды, имён нет): `F-FIN-TOTAL` (`financial_total`: mode, loss_kzt, complete, is_synthetic);

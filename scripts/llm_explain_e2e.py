@@ -243,7 +243,7 @@ def chain() -> None:
     result = job["result"]
     require(result["ai_generated"] is True and result["verified"] is False and job["ai_generated"] is True,
             "labelled ai_generated=true, verified=false")
-    require(len(result["facts_sha256"]) == 64 and result["prompt_version"] == "explain-prompt-1", "facts hash and prompt version")
+    require(len(result["facts_sha256"]) == 64 and result["prompt_version"] == "explain-prompt-1.1", "facts hash and prompt version")
     fact_ids = {fact["fact_id"] for fact in result["facts"]}
     require(all(set(s["fact_ids"]) <= fact_ids for s in result["statements"]), "every statement refers to facts of the result")
     texts = [s["text"] for s in result["statements"]]
