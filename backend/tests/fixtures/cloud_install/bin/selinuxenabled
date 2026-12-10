@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test double: SELinux is "enabled" only when FAKE_SELINUX_ENABLED=1 (default: disabled).
+[ "${FAKE_SELINUX_ENABLED:-0}" = 1 ]

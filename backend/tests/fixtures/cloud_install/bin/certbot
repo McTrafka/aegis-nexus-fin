@@ -27,4 +27,5 @@ subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-da
 with State() as st:
     st["events"].append("certbot " + ("staging" if "--staging" in argv else "production"))
 done = subprocess.run([hook], env={**os.environ, "RENEWED_LINEAGE": str(lineage)})
-sys.exit(done.returncode)
+# real certbot only warns when its deploy hook fails and still exits 0
+sys.exit(0 if os.environ.get("FAKE_CERTBOT_IGNORES_HOOK_FAILURE") else done.returncode)

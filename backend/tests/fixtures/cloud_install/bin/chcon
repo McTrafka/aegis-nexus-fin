@@ -1,0 +1,4 @@
+#!/bin/sh
+# Test double for chcon: records the call (the hook is the unit under test), changes nothing.
+echo "chcon $*" >> "${FAKE_STATE:?}/calls.log"
+[ -z "${FAKE_CHCON_FAIL:-}" ]

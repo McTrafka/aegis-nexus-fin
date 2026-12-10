@@ -1185,6 +1185,14 @@ step_certificate() {
         return
     fi
     [[ -f "$(cert_file)" ]] || fail "no certificate in $(TLS_DIR)/current after certbot"
+    # certbot exits 0 even when its deploy hook fails (it only warns), so check the active pair itself.
+    local recovery="see the 'deploy-hook:' lines above (certbot also logs to /var/log/letsencrypt/letsencrypt.log); the previous pair stays active; fix the cause and run the installer with --issue-certificate again (README_DEPLOY_CLOUD_DEMO.md, errors section)"
+    if [[ -f "$live/fullchain.pem" ]] && ! cmp -s "$live/fullchain.pem" "$(cert_file)"; then
+        fail "the deploy hook did not install the certificate that certbot holds in $live: the active pair in $(TLS_DIR)/current differs from it; $recovery"
+    fi
+    if (( ! ACME_STAGING )) && cert_is_staging "$(cert_file)"; then
+        fail "a production certificate was requested but the active pair in $(TLS_DIR)/current is still a Let's Encrypt STAGING one; $recovery"
+    fi
     ok "certificate installed: $(openssl x509 -noout -subject -enddate -in "$(cert_file)" | tr '\n' ' ')"
     step_edge
 }
