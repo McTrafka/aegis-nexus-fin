@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from itertools import product
 import json
 from typing import Any
 
-from aegis_nexus import llm_explain as le
-from aegis_nexus.llm_explain import explain
+import pytest
 
-from test_llm_explain import answer, facts
+from aegis_nexus import llm_explain as le
+from aegis_nexus.llm_explain import LlmExplainError, build_facts, explain, validate_statements
+
+from test_llm_explain import DOCUMENT, NAMES, SERVICES, answer, facts
+from test_llm_explain_financial import det_doc, fin_facts, mc_doc
 
 
 def _matches(schema: dict[str, Any], value: Any) -> bool:
@@ -76,5 +80,99 @@ def test_multi_statement_answer_valid_under_schema_and_validator() -> None:
                  ("service_affected", ["F-SERVICE-01"]))
     assert _matches(le.OUTPUT_SCHEMA, json.loads(raw))
     result = explain(facts(), base_url="http://ollama:11434", llm_model="stub", timeout_seconds=5,
-                     chat=lambda url, model, text, timeout: raw).result
+                     chat=lambda url, model, text, timeout, **kw: raw).result
     assert len(result["statements"]) == 4 and all(s["text"] for s in result["statements"])
+
+
+# ------------------------------------------------------------------ per-request schema built from the facts
+def _branches(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {b["properties"]["template"]["const"]: b["properties"]["fact_ids"]
+            for b in schema["properties"]["statements"]["items"]["anyOf"]}
+
+
+def _accepted(raw_facts: list[dict[str, Any]], template: str, ids: list[str]) -> bool:
+    try:
+        validate_statements(answer((template, ids)), raw_facts)
+    except LlmExplainError:
+        return False
+    return True
+
+
+def test_schema_from_monte_carlo_facts_classic() -> None:
+    schema = le.build_output_schema(facts())
+    branches = _branches(schema)
+    assert set(branches) == set(le.TEMPLATES)
+    assert branches["mode_meaning"]["items"]["enum"] == ["F-MODE"]
+    assert branches["low_tail"]["items"]["enum"] == ["F-P05", "F-P10"]
+    assert branches["no_impact_share"] == {"anyOf": [{"const": ["F-ZERO", "F-ITER"]}]}
+    pairs = [c["const"] for c in branches["typical_and_tail"]["anyOf"]]
+    assert ["F-P50", "F-P95"] in pairs and ["F-P95", "F-P50"] not in pairs and len(pairs) == 10
+    assert all(f.startswith("F-ASSET-") for f in branches["asset_affected"]["items"]["enum"])
+    assert all(f.startswith("F-SERVICE-") for f in branches["service_affected"]["items"]["enum"])
+    assert schema["properties"]["statements"]["maxItems"] == le.MAX_STATEMENTS
+
+
+def test_schema_from_deterministic_facts_drops_templates_without_facts() -> None:
+    deterministic = build_facts({**DOCUMENT, "parameter_set": {"mode": "deterministic"}, "monte_carlo": None}, NAMES, SERVICES)
+    branches = _branches(le.build_output_schema(deterministic))
+    assert not {"typical_and_tail", "low_tail", "no_impact_share"} & set(branches)
+    assert {"mode_meaning", "overall_impact", "asset_affected"} <= set(branches)
+
+
+def test_schema_from_financial_facts_both_modes() -> None:
+    mc = le.build_output_schema(fin_facts(mc_doc()))
+    branches = _branches(mc)
+    assert branches["financial_mean"]["items"]["enum"] == ["F-FIN-MEAN"]
+    assert [c["const"] for c in branches["financial_typical_and_tail"]["anyOf"]] == [
+        ["F-FIN-P50", "F-FIN-P90"], ["F-FIN-P50", "F-FIN-P95"], ["F-FIN-P90", "F-FIN-P95"]]
+    assert branches["financial_total"]["items"]["enum"] == ["F-FIN-TOTAL"]
+    assert all(f.startswith("F-FIN-SERVICE-") for f in branches["service_loss"]["items"]["enum"])
+    assert all(f.startswith("F-FIN-NOTE-") for f in branches["financial_note"]["items"]["enum"])
+    assert mc["properties"]["statements"]["maxItems"] == le.MAX_STATEMENTS_FIN
+    det = _branches(le.build_output_schema(fin_facts(det_doc())))
+    assert "financial_mean" not in det and "financial_typical_and_tail" not in det and "financial_total" in det
+
+
+def test_schema_rejects_wrong_order_and_wrong_kind_ids() -> None:
+    schema = le.build_output_schema(facts())
+    assert _matches(schema, _statement("typical_and_tail", ["F-P50", "F-P95"]))
+    assert not _matches(schema, _statement("typical_and_tail", ["F-P95", "F-P50"]))
+    assert not _matches(schema, _statement("typical_and_tail", ["F-P50", "F-P50"]))
+    assert not _matches(schema, _statement("asset_affected", ["F-SERVICE-01"]))
+    assert not _matches(schema, _statement("service_affected", ["F-ASSET-01"]))
+    assert not _matches(schema, _statement("asset_affected", ["F-ASSET-99"]))
+    assert not _matches(schema, _statement("no_impact_share", ["F-ITER", "F-ZERO"]))
+    assert not _matches(schema, _statement("financial_note", ["F-MODE"]))
+    fin = le.build_output_schema(fin_facts(mc_doc()))
+    assert not _matches(fin, _statement("financial_typical_and_tail", ["F-FIN-P95", "F-FIN-P50"]))
+    assert not _matches(fin, _statement("financial_note", ["F-FIN-SERVICE-01"]))
+    assert not _matches(fin, _statement("service_loss", ["F-FIN-NOTE-data_loss_not_calculated"]))
+    assert not _matches(fin, _statement("financial_mean", ["F-FIN-P50"]))
+
+
+def test_no_usable_template_falls_back_to_the_static_schema() -> None:
+    assert le.build_output_schema([{"fact_id": "F-X", "kind": "unknown"}]) == le.OUTPUT_SCHEMA
+
+
+@pytest.mark.parametrize("name", ["classic_mc", "classic_det", "fin_mc", "fin_det"])
+def test_schema_and_validator_agree_on_every_single_statement(name: str) -> None:
+    """Exhaustive over every template and every id combination of the fact set: a statement is valid under
+    the schema exactly when the validator accepts it (the schema is sound and complete for one statement)."""
+    fact_set = {
+        "classic_mc": facts(),
+        "classic_det": build_facts({**DOCUMENT, "parameter_set": {"mode": "deterministic"}, "monte_carlo": None}, NAMES, SERVICES),
+        "fin_mc": fin_facts(mc_doc()),
+        "fin_det": fin_facts(det_doc()),
+    }[name]
+    schema = le.build_output_schema(fact_set)
+    templates = le.FIN_TEMPLATES if le.is_financial(fact_set) else le.TEMPLATES
+    ids = [f["fact_id"] for f in fact_set] + ["F-UNKNOWN"]
+    checked = valid = 0
+    for template, kinds in templates.items():
+        for combo in product(ids, repeat=len(kinds)):
+            by_schema = _matches(schema, _statement(template, list(combo)))
+            by_validator = _accepted(fact_set, template, list(combo))
+            assert by_schema == by_validator, (template, combo)
+            checked += 1
+            valid += by_schema
+    assert checked > 50 and valid >= 5

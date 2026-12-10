@@ -76,7 +76,7 @@ def test_valid_answer_is_rendered_by_the_server() -> None:
                  ("typical_and_tail", ["F-P50", "F-P95"]), ("asset_affected", ["F-ASSET-01"]), ("service_affected", ["F-SERVICE-01"]))
     seen = []
     result = explain(facts(), base_url="http://ollama:11434", llm_model="stub", timeout_seconds=5,
-                     chat=lambda url, model, text, timeout: seen.append(text) or raw).result
+                     chat=lambda url, model, text, timeout, **kw: seen.append(text) or raw).result
     assert result["ai_generated"] is True and result["verified"] is False and result["prompt_version"] == PROMPT_VERSION
     texts = [s["text"] for s in result["statements"]]
     assert texts[0] == "Показатель последствий (impact score): 21,66."
@@ -115,7 +115,7 @@ def test_the_whole_answer_is_rejected(raw: str, code: str) -> None:
 def test_audit_carries_hashes_only() -> None:
     raw = answer(("overall_impact", ["F-IMPACT"]))
     explanation = explain(facts(), base_url="http://ollama:11434", llm_model="stub", timeout_seconds=5,
-                          chat=lambda *_: raw)
+                          chat=lambda *_, **__: raw)
     audit = json.dumps(explanation.audit)
     assert INJECTION not in audit and "Показатель" not in audit and "F-IMPACT" not in audit
     assert set(explanation.audit) == {"llm_model", "prompt_version", "facts_sha256", "prompt_sha256", "response_sha256",
@@ -125,7 +125,7 @@ def test_audit_carries_hashes_only() -> None:
 def test_external_endpoint_is_refused_before_any_call() -> None:
     called = []
     with pytest.raises(LlmExplainError) as caught:
-        explain(facts(), base_url="https://api.example.com", llm_model="m", timeout_seconds=5, chat=lambda *a: called.append(a) or "")
+        explain(facts(), base_url="https://api.example.com", llm_model="m", timeout_seconds=5, chat=lambda *a, **k: called.append(a) or "")
     assert caught.value.code == "llm_explain.external_endpoint_refused" and not called
 
 
