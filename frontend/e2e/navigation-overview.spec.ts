@@ -225,8 +225,8 @@ for (const vp of [
     // e2e компилируется без DOM-типов — выражение передаётся строкой
     const overflow = Number(await pg.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth'));
     expect(overflow).toBeLessThanOrEqual(0);
-    // рабочая панель администратора: обзор, инфраструктура, новый запуск и риски, переключатель контуров
-    await expect(sidebar(pg).getByRole('link')).toHaveCount(4);
+    // рабочая панель администратора: обзор, инфраструктура, новый запуск, история запусков и риски, переключатель контуров
+    await expect(sidebar(pg).getByRole('link')).toHaveCount(5);
     await expect(pg.getByRole('navigation', { name: 'Переключение контура' }).getByRole('link')).toHaveCount(2);
   });
 }
