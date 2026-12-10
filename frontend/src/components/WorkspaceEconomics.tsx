@@ -3,16 +3,17 @@
 // частота события применяется по blur/Enter, а не на каждое нажатие (запрос пишет запись аудита).
 
 import { useEffect, useState } from 'react';
-import { useComparison, useRisks } from '../api/queries';
+import { useComparison, useRisks, useRuns } from '../api/queries';
 import { useAuth } from '../auth/AuthProvider';
 import { t } from '../i18n/core';
 import { localizeData } from '../i18n/demoData';
 import { parseFrequencyInput, type ComparisonFinancial } from '../lib/finance';
+import { sortRisksByScenario, riskMatchesScenario } from '../lib/riskRunLink';
 import { ComparisonEconomics } from './ComparisonEconomics';
 import { ErrorPanel } from './ErrorPanel';
 import { Card, Field, Notice, Spinner } from './ui';
 
-export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselineId: string; treatedId: string; modelId?: string }) {
+export function WorkspaceEconomics({ baselineId, treatedId, modelId, scenarioVersionId, deterministicPair = false }: { baselineId: string; treatedId: string; modelId?: string; scenarioVersionId?: string; deterministicPair?: boolean }) {
   const { can } = useAuth();
   const [mode, setMode] = useState<'default' | 'risk' | 'manual'>('default');
   const [riskId, setRiskId] = useState('');
@@ -29,7 +30,11 @@ export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselin
   const econ = useComparison(baselineId, treatedId, extra);
   const failed = hasExtra && !!econ.error;
   const financial = failed ? undefined : ((econ.data ?? base.data) as { financial?: ComparisonFinancial | null } | undefined)?.financial;
-  const modelRisks = (risks.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId);
+  const runs = useRuns(0, canRisks);
+  const scenarioIds = new Set(scenarioVersionId ? [scenarioVersionId] : []);
+  const modelRisks = sortRisksByScenario((risks.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId), scenarioIds, runs.data?.items);
+  const pickedRisk = modelRisks.find((x) => x.id === riskId);
+  const otherScenario = mode === 'risk' && !!pickedRisk && !riskMatchesScenario(pickedRisk, scenarioIds, runs.data?.items);
   useEffect(() => { setRiskId(''); }, [baselineId, treatedId, modelId]);
 
   return (
@@ -50,6 +55,7 @@ export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselin
               <option value="">{t('sim.gChoose')}</option>
               {modelRisks.map((x) => <option key={x.id} value={x.id}>{`${x.code} — ${localizeData(x.title)}`}</option>)}
             </select>
+            {otherScenario && <p className="small muted" role="alert" data-testid="risk-other-scenario">{t('fin.cmpRiskOtherScenario')}</p>}
           </Field>
         )}
         {mode === 'manual' && (
@@ -65,7 +71,7 @@ export function WorkspaceEconomics({ baselineId, treatedId, modelId }: { baselin
       ) : base.isLoading || (hasExtra && econ.isLoading && !econ.data) ? (
         <Spinner inline label={t('sim.srComparing')} />
       ) : failed ? null : (
-        <ComparisonEconomics financial={financial} title={null} />
+        <ComparisonEconomics financial={financial} title={null} deterministicPair={deterministicPair} />
       )}
     </div>
   );

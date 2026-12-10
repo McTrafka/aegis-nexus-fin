@@ -32,14 +32,19 @@ export function formatDateTime(v: string | number | Date | null | undefined): st
   return Number.isNaN(d.getTime()) ? String(v) : dateFmt().format(d);
 }
 
+/** Отрицательный ноль и значения, округляющиеся до нуля, показываются как 0 (без «-0»). */
+export function noNegativeZero(v: number, digits: number): number {
+  return Math.abs(v) < 0.5 * 10 ** -digits ? 0 : v;
+}
+
 export function formatNumber(v: unknown, digits = 2): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-  return v.toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+  return noNegativeZero(v, digits).toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: 0 });
 }
 
 export function formatPercent(v: unknown, digits = 1, isFraction = false): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-  const p = isFraction ? v * 100 : v;
+  const p = noNegativeZero(isFraction ? v * 100 : v, digits);
   return `${p.toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: digits })} %`;
 }
 

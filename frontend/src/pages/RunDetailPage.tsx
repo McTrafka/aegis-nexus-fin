@@ -6,6 +6,7 @@ import { useLabels } from '../api/useLabels';
 import { useAuth } from '../auth/AuthProvider';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { ResultView } from '../components/ResultView';
+import { RunLinkRisk } from '../components/RunLinkRisk';
 import { ServerExport } from '../components/ServerExport';
 import { Card, ConfirmDialog, DateTime, Field, Id, KeyValue, Notice, PageHeader, ProgressBar, Spinner, StatusBadge, statusText } from '../components/ui';
 import { useToast } from '../components/Toast';
@@ -55,6 +56,7 @@ export function RunDetailPage() {
             {completed && (
               <Link className="btn" to={r.control_set_id ? `/console/simulation/compare?treated=${r.id}` : `/console/simulation/compare?baseline=${r.id}`}>{t('sim.rdCompare')}</Link>
             )}
+            {completed && <RunLinkRisk run={r} />}
             {completed && can('POST /api/v1/simulation-runs/{run_id}/publication/approve') && (
               <button type="button" className="btn" onClick={() => setConfirm('approve')}>{t('sim.rdApprove')}</button>
             )}

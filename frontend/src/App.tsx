@@ -15,6 +15,7 @@ import { WorkspaceDependenciesPage } from './pages/WorkspaceDependenciesPage';
 import { NewSimulationPage } from './pages/NewSimulationPage';
 import { SimulationRunPage } from './pages/SimulationRunPage';
 import { WorkspaceRisksPage } from './pages/WorkspaceRisksPage';
+import { WorkspaceRunsPage } from './pages/WorkspaceRunsPage';
 import { WorkspaceRiskPage } from './pages/WorkspaceRiskPage';
 import { ConsoleHomePage } from './pages/ConsoleHomePage';
 import { INFRA_NAV, InfrastructurePage } from './pages/InfrastructurePage';
@@ -100,6 +101,7 @@ const router = createBrowserRouter([
               { path: ROUTES.workspace, element: <OverviewPage /> },
               { path: ROUTES.workspaceInfrastructure, element: <WorkspaceInfrastructurePage /> },
               { path: ROUTES.workspaceDependencies, element: <WorkspaceDependenciesPage /> },
+              { path: ROUTES.workspaceRuns, element: <WorkspaceRunsPage /> },
               { path: ROUTES.workspaceNewRun, element: <NewSimulationPage /> },
               { path: ROUTES.workspaceRun, element: <SimulationRunPage /> },
               { path: ROUTES.workspaceRisks, element: <WorkspaceRisksPage /> },

@@ -25,7 +25,7 @@ test('2. рабочая панель и консоль: разные layout и �
   await pg.goto('/workspace');
   await expect(shell(pg, 'workspace')).toBeVisible();
   await expect(pg.getByRole('link', { name: 'AEGIS NEXUS — Рабочая панель' })).toBeVisible();
-  await expect(wsNav(pg).getByRole('link')).toHaveCount(4);
+  await expect(wsNav(pg).getByRole('link')).toHaveCount(5);
   await expect(wsNav(pg).getByRole('link', { name: /^Инфраструктура/ })).toHaveAttribute('href', '/workspace/infrastructure');
   await expect(wsNav(pg).getByRole('link', { name: /^Новый запуск/ })).toHaveAttribute('href', '/workspace/simulations/new');
   await expect(wsNav(pg).getByRole('link', { name: /^Риски\s*—\s*Оценки и меры реагирования$/ })).toHaveAttribute('href', '/workspace/risks');
@@ -214,8 +214,8 @@ for (const vp of [
       expect(overflow, url).toBeLessThanOrEqual(0);
       const nav = url === '/workspace' ? wsNav(pg) : consoleNav(pg);
       const items = [...(await switcher(pg).getByRole('link').all()), ...(await nav.getByRole('link').all())];
-      // рабочая панель: переключатель (2) + Обзор, Инфраструктура, Новый запуск, Риски
-      expect(items.length).toBe(url === '/workspace' ? 6 : 7);
+      // рабочая панель: переключатель (2) + Обзор, Инфраструктура, Новый запуск, История запусков, Риски
+      expect(items.length).toBe(7);
       for (const l of items) {
         await l.scrollIntoViewIfNeeded();
         await expect(l).toBeInViewport();

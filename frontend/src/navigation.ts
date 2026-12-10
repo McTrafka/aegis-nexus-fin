@@ -61,6 +61,16 @@ export const WORKSPACE_NAV: NavSection[] = [
     requires: ['POST /api/v1/simulation-runs'],
   },
   {
+    id: 'runs',
+    to: ROUTES.workspaceRuns,
+    get label() { return t('common.navRunHistory'); },
+    get description() { return t('common.navRunHistoryDesc'); },
+    icon: 'clock',
+    end: true,
+    // история запусков читает GET /simulation-runs; без права ссылка не показывается
+    requires: ['GET /api/v1/simulation-runs'],
+  },
+  {
     id: 'risks',
     to: ROUTES.workspaceRisks,
     get label() { return t('common.navRisks'); },
@@ -268,7 +278,7 @@ export function breadcrumbs(pathname: string, opts: { runsHref?: string | null }
       .sort((a, b) => b.to.length - a.to.length)[0];
     if (item) out.push({ label: item.label, to: item.to });
   }
-  // карточка запуска: Рабочая панель › Запуски › Запуск <id> (список запусков — в консоли, если он доступен)
+  // карточка запуска: Рабочая панель › Запуски › Запуск <id> (runsHref — история запусков рабочей панели, если она доступна)
   const run = WORKSPACE_RUN_PATH.exec(pathname);
   if (run && run[1] !== 'new') {
     out.push(opts.runsHref ? { label: t('common.crumbRuns'), to: opts.runsHref } : { label: t('common.crumbRuns'), plain: true });

@@ -52,6 +52,7 @@ import {
   type AssetsState,
 } from '../lib/riskCard';
 import { RiskFinancialBlock } from '../components/RiskFinancialBlock';
+import { RiskRunLink } from '../components/RiskRunLink';
 import { consoleAvailable } from '../navigation';
 import { ROUTES, workspaceUrl } from '../routes';
 import { t } from '../i18n/core';
@@ -194,6 +195,7 @@ function RiskView({ riskId }: { riskId: string }) {
 
       <Assessment risk={r} q={assessments} sorted={sortedAssessments} />
       <RiskFinancialBlock financial={r.financial} />
+      <RiskRunLink risk={r} />
       <Actions risk={r} q={actions} sorted={sortedActions} today={today} currentUserId={user?.id} />
 
       <div className="grid-2">

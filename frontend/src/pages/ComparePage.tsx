@@ -9,10 +9,11 @@ import { ErrorPanel } from '../components/ErrorPanel';
 import { ComparisonEconomics } from '../components/ComparisonEconomics';
 import { ServerExport } from '../components/ServerExport';
 import { Card, Field, Notice, PageHeader, Spinner, Stat } from '../components/ui';
-import { checkPairing, itemDeltas, normalizeComparison, type Delta, type ItemDelta, type PairingCheck } from '../lib/compare';
+import { checkPairing, isDeterministicPair, itemDeltas, normalizeComparison, type Delta, type ItemDelta, type PairingCheck } from '../lib/compare';
 import { flatten } from '../lib/csv';
 import { formatNumber, formatPercent, shortId } from '../lib/format';
 import { normalizeResult } from '../lib/result';
+import { riskMatchesScenario, sortRisksByScenario } from '../lib/riskRunLink';
 import { assetNameUnavailable, withComponentNames } from '../lib/runOutcome';
 import { chartLabels, idHint, withServiceNames } from '../lib/names';
 import { parseFrequencyInput, type ComparisonFinancial } from '../lib/finance';
@@ -91,7 +92,11 @@ export function ComparePage() {
   const comps = useComponents(modelId);
   const svcs = useBusinessServices(modelId);
   const exporter = useExportComparison({ baseline_run_id: baselineId, treated_run_id: treatedId, ...(econFailed ? {} : extra) });
-  const modelRisks = (risksQ.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId);
+  const scenarioIds = new Set([bRun.data?.scenario_version_id, tRun.data?.scenario_version_id].filter((x): x is string => !!x));
+  const modelRisks = sortRisksByScenario((risksQ.data?.items ?? []).filter((x) => !!modelId && x.model_id === modelId), scenarioIds, runs.data?.items);
+  const pickedRisk = modelRisks.find((x) => x.id === riskId);
+  const otherScenario = freqMode === 'risk' && !!pickedRisk && !riskMatchesScenario(pickedRisk, scenarioIds, runs.data?.items);
+  const detPair = isDeterministicPair(bRun.data, tRun.data);
   // выбранный риск относится к модели прежней пары запусков — при смене пары или модели сбрасываем
   useEffect(() => { setRiskId(''); }, [baselineId, treatedId, modelId]);
 
@@ -157,6 +162,7 @@ export function ComparePage() {
                 <option value="">{t('sim.gChoose')}</option>
                 {modelRisks.map((x) => <option key={x.id} value={x.id}>{`${x.code} — ${localizeData(x.title)}`}</option>)}
               </select>
+              {otherScenario && <p className="small muted" role="alert" data-testid="risk-other-scenario">{t('fin.cmpRiskOtherScenario')}</p>}
             </Field>
           )}
           {freqMode === 'manual' && (
@@ -198,7 +204,7 @@ export function ComparePage() {
             </>
           )}
 
-          {server.data && !econFailed && !econ.isLoading && <ComparisonEconomics financial={econFinancial} />}
+          {server.data && !econFailed && !econ.isLoading && <ComparisonEconomics financial={econFinancial} deterministicPair={detPair} />}
 
           {view.items && (
             <div className="grid-2">

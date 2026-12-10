@@ -4,6 +4,7 @@
 // и BigInt, а не через Number: точность не теряется даже на больших значениях.
 
 import type { components } from '../api/schema';
+import { noNegativeZero } from './format';
 import { getLang, locale, pluralEn, pluralRu, t, type MsgKey } from '../i18n/core';
 
 type S = components['schemas'];
@@ -152,7 +153,7 @@ export function formatPayback(years: Decimalish, paysBack: boolean | null | unde
 export function formatShare(value: Decimalish): string {
   const n = numberOf(value);
   if (n === null) return t('fin.noData');
-  return `${(n * 100).toLocaleString(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 0 })}${NBSP}%`;
+  return `${noNegativeZero(n * 100, 1).toLocaleString(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 0 })}${NBSP}%`;
 }
 
 /** Часы простоя из `downtime_hours` ("1.5000"). */

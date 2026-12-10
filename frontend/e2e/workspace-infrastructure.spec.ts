@@ -36,7 +36,7 @@ test('1. Обзор → «Открыть цифровую модель» → к�
   await pg.setViewportSize({ width: 1440, height: 900 });
   const { mutating, violations, requests } = await open(pg, '/workspace');
   // навигация Рабочей панели: Обзор → Инфраструктура → Новый запуск → Риски
-  await expect(nav(pg).getByRole('link').locator('.nav-link__label')).toHaveText(['Обзор', 'Инфраструктура', 'Новый запуск', 'Риски']);
+  await expect(nav(pg).getByRole('link').locator('.nav-link__label')).toHaveText(['Обзор', 'Инфраструктура', 'Новый запуск', 'История запусков', 'Риски']);
   // основное действие обзора — открыть цифровую модель; «Новый запуск» — второстепенное
   const primary = pg.getByTestId('overview-open-model');
   await expect(primary).toHaveText(/Открыть цифровую модель/);
@@ -217,11 +217,11 @@ test('7. ошибка списка моделей и пустой список',
   await pg2.screenshot({ path: `${DIR}/infra-empty-1440.png`, fullPage: true });
 });
 
-test('8. мобильные 390×844: все четыре пункта навигации видны целиком, без прокрутки', async ({ page: pg }) => {
+test('8. мобильные 390×844: все пять пунктов навигации видны целиком, без прокрутки', async ({ page: pg }) => {
   await pg.setViewportSize({ width: 390, height: 844 });
   await open(pg, '/workspace');
   const links = nav(pg).getByRole('link');
-  await expect(links).toHaveCount(4);
+  await expect(links).toHaveCount(5);
   const box = await nav(pg).evaluate((n) => ({ sw: n.scrollWidth, cw: n.clientWidth }));
   expect(box.sw).toBeLessThanOrEqual(box.cw);
   for (const l of await links.all()) {

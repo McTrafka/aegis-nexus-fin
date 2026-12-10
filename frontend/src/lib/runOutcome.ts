@@ -289,6 +289,11 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Пошаговый (deterministic) расчёт — ущерб при реализации сценария, не математическое ожидание. */
+export function financialLossKey(mode: string | null | undefined): 'sim.roSumFinLoss' | 'sim.roSumFinLossDet' {
+  return mode === 'deterministic' ? 'sim.roSumFinLossDet' : 'sim.roSumFinLoss';
+}
+
 /** Строки о деньгах по документу financial (FIN-1.0); пусто, если итога нет. */
 function financialLines(f: SimulationFinancial | null | undefined): string[] {
   const total = f?.total;
@@ -300,7 +305,7 @@ function financialLines(f: SimulationFinancial | null | undefined): string[] {
     if (num(total.p50_kzt) === 0) out.push(t('sim.roSumZeroTypical'));
   } else {
     if (num(total.loss_kzt) === null) return [];
-    out.push(t('sim.roSumFinLoss', { v: formatKzt(total.loss_kzt) }));
+    out.push(t(financialLossKey(f.mode), { v: formatKzt(total.loss_kzt) }));
   }
   if (total.complete === false) out.push(t('sim.roSumFinPartial'));
   return out;
