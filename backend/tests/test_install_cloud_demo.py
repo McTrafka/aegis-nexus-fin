@@ -733,15 +733,15 @@ def test_rerun_repairs_a_tree_created_with_umask_077_and_touches_nothing_else(ho
     assert untouched[".env"] == 0o600 and untouched["secrets"] == 0o700
 
 
-def test_release_tree_is_cloned_under_umask_022_and_the_template_is_chmodded() -> None:
+def test_release_tree_is_cloned_under_umask_022() -> None:
     text = INSTALLER.read_text(encoding="utf-8")
     assert text.index("umask 077") < text.index("umask 022")
     assert '( umask 022; git clone --quiet --no-checkout "$REPO_URL" "$PROJECT_DIR" )' in text
     assert '( umask 022; git -C "$PROJECT_DIR" -c advice.detachedHead=false checkout --quiet --detach "$RELEASE" )' in text
     assert "normalize_tree_permissions" in text
     dockerfile = (ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY --chmod=0644 nginx.conf /etc/nginx/templates/default.conf.template" in dockerfile
-    assert dockerfile.startswith("# syntax=docker/dockerfile:")
+    # no COPY --chmod: BuildKit applies it to the directory it creates too (0644 dir = not searchable)
+    assert "--chmod" not in dockerfile.split("FROM nginxinc/nginx-unprivileged", 1)[1]
     ci = (ROOT / "deploy" / "cloud" / "ci" / "install-check.sh").read_text(encoding="utf-8")
     assert "--user 101" in ci and "/etc/nginx/templates/default.conf.template" in ci
 
