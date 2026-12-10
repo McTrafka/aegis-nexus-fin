@@ -481,6 +481,14 @@ describe('risks and response', () => {
     const u = await call(() => api.risks.update(RK, { status: 'assessed' }, 'e1'));
     expect([u.method, u.url, u.body, u.headers.get('If-Match')]).toEqual(['PATCH', `/api/v1/risks/${RK}`, { status: 'assessed' }, '"e1"']);
   });
+  it('update risk: source_run_id передаётся (UUID и null), лишние поля отбрасываются', async () => {
+    const RUN = '9d4c1b52-0000-4000-8000-000000000001';
+    const u = await call(() => api.risks.update(RK, { source_run_id: RUN, junk: 1 } as never, 'e1'));
+    expect([u.method, u.url, u.body, u.headers.get('If-Match')]).toEqual(['PATCH', `/api/v1/risks/${RK}`, { source_run_id: RUN }, '"e1"']);
+    recorded = [];
+    const d = await call(() => api.risks.update(RK, { source_run_id: null }, 'e2'));
+    expect(d.body).toEqual({ source_run_id: null });
+  });
   it('assessments list / create', async () => {
     expect((await call(() => api.risks.assessments(RK))).url).toBe(`/api/v1/risks/${RK}/assessments`);
     recorded = [];

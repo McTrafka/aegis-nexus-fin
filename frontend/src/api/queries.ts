@@ -880,6 +880,25 @@ export function useSaveControlSetFinancials(controlSetId: string) {
   });
 }
 
+/**
+ * Связать риск с запуском (PATCH source_run_id; null — снять связь). Свежий ETag берётся перед записью;
+ * если риск успели изменить, сервер ответит 412/409 — пользователь увидит подсказку «обновить». После
+ * записи риск и реестр перечитываются, чтобы ALE обновился.
+ */
+export function useLinkRiskRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ riskId, runId }: { riskId: string; runId: string | null }) => {
+      const cur = await api.risks.get(riskId);
+      return api.risks.update(riskId, { source_run_id: runId }, cur.etag ?? null);
+    },
+    onSuccess: (_d, { riskId }) => {
+      qc.invalidateQueries({ queryKey: qk.risks });
+      qc.invalidateQueries({ queryKey: qk.risk(riskId) });
+    },
+  });
+}
+
 /** Новая оценка риска (5×5 и необязательные годовые частоты). */
 export function useAssessRisk(riskId: string) {
   const qc = useQueryClient();

@@ -44,6 +44,7 @@ import { draftParamsFromRun } from '../lib/simulationLaunch';
 import { consoleUrl, ROUTES, workspaceUrl } from '../routes';
 import { deterministicNote, deterministicTitle, isDeterministic, isMonteCarlo, modeLabel, monteCarloShape } from '../lib/executionSemantics';
 import { ExplanationPanel } from '../components/ExplanationPanel';
+import { RunLinkRisk } from '../components/RunLinkRisk';
 import { FinancialPanel } from '../components/FinancialPanel';
 import { WorkspaceEconomics, WorkspaceEconomicsEmpty } from '../components/WorkspaceEconomics';
 import { extractFinancial } from '../lib/finance';
@@ -148,8 +149,9 @@ function RunView({ runId }: { runId: string }) {
       </Link>,
     );
   }
+  if (completed) actions.push(<RunLinkRisk key="link-risk" run={r} />);
   actions.push(
-    <Link key="console" className="btn btn--ghost" to={consoleUrl.run(r.id)}>
+    <Link key="console"className="btn btn--ghost" to={consoleUrl.run(r.id)}>
       {t('sim.srTech')} <ToConsole />
     </Link>,
   );

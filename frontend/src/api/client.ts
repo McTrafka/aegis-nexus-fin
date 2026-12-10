@@ -576,7 +576,7 @@ export const api = {
     })),
     update: (id: string, body: RiskUpdate, etag: string | null) => apiRequest<RiskRead>(E.risks.one(id), {
       method: 'PATCH',
-      json: pickFields(body, ['title', 'description', 'category', 'status', 'owner_user_id']),
+      json: pickFields(body, ['title', 'description', 'category', 'status', 'owner_user_id', 'source_run_id']),
       ifMatch: etag,
     }),
     assessments: (id: string, signal?: AbortSignal) => data(apiRequest<AssessmentPage>(E.risks.assessments(id), { signal })),
