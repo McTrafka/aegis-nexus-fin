@@ -29,6 +29,10 @@ with State() as st:
             die("Unit file does not exist")
         units["enabled"].append(argv[2]); units["active"].append(argv[2])
         st["events"].append("enable " + argv[2])
+    elif argv[0] == "restart":
+        if fails("restart"):
+            die("Failed to restart unit")
+        st["events"].append("restart " + argv[1])
     elif argv[:2] == ["reload", "sshd"]:
         st["sshd_reloads"] = st.get("sshd_reloads", 0) + 1
         if fails("sshd-reload") or (fails("sshd-reload-once") and st["sshd_reloads"] == 1):

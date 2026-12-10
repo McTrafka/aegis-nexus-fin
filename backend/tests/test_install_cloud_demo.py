@@ -113,6 +113,8 @@ class Host:
         self.set_zone("public", services=["cockpit", "dhcpv6-client", "ssh"], ports=["9090/tcp"])
         self.set_zone("docker", target="ACCEPT", interfaces=["docker0"])  # Docker's own zone, never managed
         self.url, self.sha = repo
+        self.installer = INSTALLER   # the --upgrade tests install an older release with the installer of that release
+        self.repo = None
         owner = f"{os.getuid()}:{os.getgid()}"
         self.env = {
             "PATH": f"{FAKEBIN}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
@@ -157,8 +159,11 @@ class Host:
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_script(self.installer, *args, **env)
+
+    def run_script(self, script: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         merged = {**self.env, **env}
-        done = subprocess.run(["bash", str(INSTALLER), *args], capture_output=True, text=True, env=merged,
+        done = subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=merged,
                               cwd=self.tmp, timeout=300)
         done.output = done.stdout + done.stderr  # type: ignore[attr-defined]
         return done
@@ -1734,3 +1739,437 @@ def test_worker_addons_do_not_combine_with_certificate_or_ssh_steps(installed: H
     for flag in ("--enable-worker", "--enable-training"):
         done = installed.run(flag, "--harden-ssh")
         assert done.returncode != 0 and "do not combine" in done.output
+
+
+# ------------------------------------------------------------------------- --upgrade
+#
+# A finished installation moves to a newer commit of the same history without a reinstall: the stack is
+# verified, a backup is taken, the target is checked out, images are rebuilt, the target's migrations are
+# applied, the containers are recreated with the recorded add-on overlays; a failure puts the previous
+# images and checkout back. The stand is installed at a BASE commit whose installer lacks migration 0018
+# (so the upgrade has a real migration to apply) and upgraded to a TARGET commit that carries the installer
+# under test, a changed systemd timer and a new file. A third commit (SIDE) and a merge of both give a
+# commit that is in main but is not a descendant of the target.
+
+BACKUP_STUB = ROOT / "backend" / "tests" / "fixtures" / "cloud_install" / "backup_stub.sh"
+API_TAG = "aegis-nexus-api:0.16.2-working"
+FRONTEND_TAG = "aegis-nexus-frontend:0.12.1-working"
+TIMER_FILE = "deploy/cloud/systemd/aegis-certbot-renew.timer"
+UPGRADE_KEYS = ("upgrade_started", "upgrade_from", "upgrade_to", "upgrade_phase", "upgrade_backup",
+                "upgrade_prev_image_commit", "upgrade_prev_image_api", "upgrade_prev_image_frontend",
+                "upgrade_prev_tag_api", "upgrade_prev_tag_frontend", "upgrade_migrating", "upgrade_recreated")
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-c", "user.name=ci", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false",
+                           "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+class UpgradeSource:
+    def __init__(self, path: Path, base: str, target: str, side: str, merge: str, base_installer: str) -> None:
+        self.path, self.base, self.target, self.side, self.merge = path, base, target, side, merge
+        self.base_installer = base_installer
+
+
+@pytest.fixture(scope="module")
+def upgrade_source(tmp_path_factory, real_docker) -> UpgradeSource:
+    work = tmp_path_factory.mktemp("upgrade-source")
+    src = work / "src"
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "-co", "--exclude-standard"],
+                           capture_output=True, check=True).stdout.split(b"\0")
+    for name in filter(None, (f.decode() for f in files)):
+        source = ROOT / name
+        if source.is_file() and not source.is_symlink():
+            target = src / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    installer = src / "install_cloud_demo.sh"
+    real = installer.read_text()
+    older = re.sub(r'^  "0018_financial_parameters\.sql\|[^\n]*\n', "", real, flags=re.M).replace(',0017,0018"', ',0017"')
+    assert "0018_financial_parameters.sql|v:0018" not in older and ",0017,0018" not in older.split("EXPECTED_REGISTRY=")[1][:200]
+    _git(src, "init", "-q", "-b", "main")
+    installer.write_text(older)
+    _git(src, "add", "-A")
+    _git(src, "commit", "-q", "-m", "base: installer without migration 0018")
+    base = _git(src, "rev-parse", "HEAD")
+    _git(src, "checkout", "-q", "-b", "target")
+    installer.write_text(real)
+    (src / "docs").mkdir(exist_ok=True)
+    (src / "docs" / "upgrade-target.txt").write_text("target\n")
+    timer = src / TIMER_FILE
+    timer.write_text(timer.read_text() + "# changed by the target release\n")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-q", "-m", "target")
+    target = _git(src, "rev-parse", "HEAD")
+    _git(src, "checkout", "-q", "-b", "side", base)
+    installer.write_text(real)
+    (src / "docs").mkdir(exist_ok=True)
+    (src / "docs" / "upgrade-side.txt").write_text("side\n")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-q", "-m", "side")
+    side = _git(src, "rev-parse", "HEAD")
+    _git(src, "checkout", "-q", "target")
+    _git(src, "merge", "-q", "--no-edit", "side")
+    merge = _git(src, "rev-parse", "HEAD")
+    for name, sha in (("target", target), ("side", side), ("merge", merge)):
+        _git(src, "update-ref", f"refs/aegis/{name}", sha)
+    _git(src, "checkout", "-q", "main")
+    _git(src, "branch", "-q", "-D", "target", "side")
+    mirror = work / "source.git"
+    subprocess.run(["git", "clone", "-q", "--mirror", str(src), str(mirror)], check=True)
+    return UpgradeSource(mirror, base, target, side, merge, older)
+
+
+class UpgradeRepo:
+    """A private copy of the source repository whose main the test moves (refs/aegis/* are never cloned)."""
+
+    def __init__(self, directory: Path, source: UpgradeSource) -> None:
+        self.path = directory / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--mirror", str(source.path), str(self.path)], check=True)
+        self.url = f"file://{self.path}"
+        self.base, self.target, self.side, self.merge = source.base, source.target, source.side, source.merge
+        self.base_installer = directory / "install_cloud_demo.base.sh"
+        self.base_installer.write_text(source.base_installer)
+        self.advance(self.base)
+
+    def advance(self, sha: str) -> None:
+        _git(self.path, "update-ref", "refs/heads/main", sha)
+
+
+def _upgrade_host(tmp_path: Path, tmp_path_factory, source: UpgradeSource, real_docker: str, *, main: str, install: str) -> Host:
+    repo = UpgradeRepo(tmp_path_factory.mktemp("origin"), source)
+    repo.advance(getattr(repo, main))
+    host = Host(tmp_path, (repo.url, getattr(repo, install)), real_docker)
+    host.repo = repo
+    host.env["AEGIS_BACKUP_ROOT"] = str(tmp_path / "backups")
+    host.env["AEGIS_TEST_BACKUP_SCRIPT"] = str(BACKUP_STUB)
+    return host
+
+
+@pytest.fixture()
+def old_stand(tmp_path, tmp_path_factory, upgrade_source, real_docker) -> Host:
+    """A finished installation of BASE (made by the installer of BASE); main is still at BASE."""
+    host = _upgrade_host(tmp_path, tmp_path_factory, upgrade_source, real_docker, main="base", install="base")
+    host.installer = host.repo.base_installer
+    host.install()
+    return host
+
+
+@pytest.fixture()
+def stand(old_stand: Host) -> Host:
+    """The same stand, with the target published on main."""
+    old_stand.repo.advance(old_stand.repo.target)
+    return old_stand
+
+
+@pytest.fixture()
+def merged_stand(tmp_path, tmp_path_factory, upgrade_source, real_docker) -> Host:
+    """A finished installation of TARGET (real installer) whose main also holds SIDE (merged)."""
+    host = _upgrade_host(tmp_path, tmp_path_factory, upgrade_source, real_docker, main="merge", install="target")
+    host.install()
+    return host
+
+
+def upgrade(host: Host, *args: str, target: str | None = None, **env: str) -> subprocess.CompletedProcess[str]:
+    """The installer under test (the one of the target commit) with --upgrade."""
+    env = {"AEGIS_RELEASE_COMMIT": target or host.repo.target, **env}
+    return host.run_script(INSTALLER, "--upgrade", *args, **env)
+
+
+def head_of(host: Host) -> str:
+    return _git(host.project, "rev-parse", "HEAD")
+
+
+def stack(host: Host) -> dict[str, str]:
+    st = host.fake_state()
+    return {"api": st["images"][API_TAG], "frontend": st["images"][FRONTEND_TAG],
+            "api_container": st["containers"]["aegis-api"]["image"],
+            "frontend_container": st["containers"]["aegis-frontend"]["image"]}
+
+
+def firewall_changes(host: Host) -> list[str]:
+    return [c for c in host.calls("firewall-cmd") if "--add" in c or "--remove" in c or "--reload" in c]
+
+
+def test_upgrade_preflight_and_dry_run_change_nothing(stand: Host) -> None:
+    before, mutating = stand.snapshot(), stand.mutating_docker_calls()
+    done = upgrade(stand, "--preflight")
+    assert done.returncode == 0, done.output
+    assert "installation state: upgrade" in done.output
+    assert "ok: upgrade: repository: git ls-remote" in done.output and "is fetched during the upgrade" in done.output
+    assert "ok: upgrade: deploy/cloud/backup.sh is in the installed checkout" in done.output
+    assert "PREFLIGHT: all checks passed (nothing was changed)" in done.output
+    plan = upgrade(stand, "--dry-run")
+    assert plan.returncode == 0, plan.output
+    for part in (f"from {stand.repo.base} to {stand.repo.target}", "verify the stack as installed BEFORE any change",
+                 "backup: deploy/cloud/backup.sh", "compose build --pull api frontend", "forward only",
+                 "DATABASE MIGRATIONS ARE NOT ROLLED BACK", "DRY-RUN: plan complete (nothing was changed)"):
+        assert part in plan.output, part
+    assert stand.snapshot() == before and stand.mutating_docker_calls() == mutating
+    assert stand.calls("backup-stub") == [] and head_of(stand) == stand.repo.base
+    assert not [c for c in stand.calls("systemctl") if "restart" in c or "daemon-reload" in c]
+    assert "upgrade_started" not in stand.install_state()
+
+
+def test_upgrade_moves_the_stand_and_keeps_everything_else(stand: Host) -> None:
+    old = stack(stand)
+    old_state = stand.install_state()
+    env, secrets = (stand.project / ".env").read_bytes(), stand.secrets()
+    firewall, calls = firewall_changes(stand), len(stand.calls())
+    old_timer = (stand.systemd / "aegis-certbot-renew.timer").read_bytes()
+    done = upgrade(stand)
+    assert done.returncode == 0, done.output[-5000:]
+    out = done.output
+    for part in (f"install kind: upgrade ({stand.repo.base} -> {stand.repo.target})", "applying 0018_financial_parameters.sql",
+                 "VERIFY: all checks passed", "UPGRADE COMPLETE", "backup: OK "):
+        assert part in out, part
+    state, st = stand.install_state(), stand.fake_state()
+    assert state["completed"] == state["commit"] == state["image_commit"] == stand.repo.target
+    assert state["release_previous"] == stand.repo.base
+    assert not [k for k in UPGRADE_KEYS if k in state]
+    assert state["upgrade_last_backup"].startswith(str(stand.tmp / "backups" / "aegis_cloud_stub_"))
+    assert Path(state["upgrade_last_backup"]).is_dir() and state["upgrade_last_backup"] in out
+    assert head_of(stand) == stand.repo.target
+    # new images, recorded after the build, running in the recreated containers; the previous ones are kept
+    new = stack(stand)
+    assert state["image_api"] == new["api"] == new["api_container"] and new["api"] != old["api"]
+    assert state["image_frontend"] == new["frontend"] == new["frontend_container"] and new["frontend"] != old["frontend"]
+    assert st["images"][f"aegis-nexus-rollback/api:{stand.repo.base[:12]}"] == old["api"] == old_state["image_api"]
+    assert st["images"][f"aegis-nexus-rollback/frontend:{stand.repo.base[:12]}"] == old["frontend"]
+    # the migration of the target (and only that) was applied; the registry is the target's
+    assert st["applied"][-1] == "0018_financial_parameters.sql" and st["applied"].count("0018_financial_parameters.sql") == 1
+    assert ",".join(st["registry"]) == EXPECTED_REGISTRY
+    # backup first, then the build
+    new_calls = stand.calls()[calls:]
+    first_backup = next(i for i, c in enumerate(new_calls) if c.startswith("backup-stub"))
+    first_build = next(i for i, c in enumerate(new_calls) if c.startswith("docker compose") and " build " in c)
+    assert first_backup < first_build
+    assert f"state={stand.state}" in new_calls[first_backup] and f"project={stand.project}" in new_calls[first_backup]
+    # what is kept
+    assert (stand.project / ".env").read_bytes() == env and stand.secrets() == secrets
+    assert firewall_changes(stand) == firewall and stand.calls("certbot") == []
+    assert {n: c["running"] for n, c in st["containers"].items()} == {
+        "aegis-postgres": True, "aegis-api": True, "aegis-frontend": True, "aegis-edge": True}
+    # the unit of the target replaced the (unchanged) unit of the previous release; the timer was restarted
+    new_timer = (stand.systemd / "aegis-certbot-renew.timer").read_bytes()
+    assert new_timer == (stand.project / TIMER_FILE).read_bytes() and new_timer != old_timer
+    assert "restart aegis-certbot-renew.timer" in st["events"] and st["units"]["enabled"] == ["aegis-certbot-renew.timer"]
+    assert (stand.project / "docs" / "upgrade-target.txt").exists()
+    # tracked files of the new tree are readable for the non-root container users
+    assert stat.S_IMODE((stand.project / "docs" / "upgrade-target.txt").stat().st_mode) & 0o044 == 0o044
+    _assert_no_secret_in(stand.logs_text() + out, stand)
+    # --verify (as before) and a plain re-run of the target's installer are happy on the upgraded stand
+    verify = stand.run_script(INSTALLER, "--verify", AEGIS_RELEASE_COMMIT=stand.repo.target)
+    assert verify.returncode == 0 and "VERIFY: all checks passed" in verify.output, verify.output[-3000:]
+    plain = stand.run_script(INSTALLER, AEGIS_RELEASE_COMMIT=stand.repo.target)
+    assert plain.returncode == 0, plain.output[-3000:]
+    assert "install kind: installed" in plain.output and "applied now: 0, already applied: 19" in plain.output
+    assert "images verified against the install state" in plain.output
+    assert stack(stand) == new
+
+
+def test_upgrade_keeps_worker_training_and_llm_and_updates_their_images(old_stand: Host) -> None:
+    load_llm_assets(old_stand)
+    env = {"AEGIS_OLLAMA_IMAGE": OLLAMA_IMAGE, "AEGIS_TEST_ACTIVATE_SCRIPT": str(ACTIVATE_STUB)}
+    assert old_stand.run("--enable-llm", "--enable-worker", **env).returncode == 0
+    assert old_stand.run("--enable-training", **env).returncode == 0
+    old_stand.repo.advance(old_stand.repo.target)
+    old_api = old_stand.fake_state()["containers"]["aegis-api"]["image"]
+    dotenv, calls = (old_stand.project / ".env").read_bytes(), len(old_stand.calls())
+    done = upgrade(old_stand)
+    assert done.returncode == 0, done.output[-5000:]
+    assert "the v14_6b security checks (ml_training_run = 0) are skipped" in done.output
+    state, st = old_stand.install_state(), old_stand.fake_state()
+    assert (state["worker"], state["training"], state["llm"], state["llm_image"]) == ("enabled", "enabled", "enabled", OLLAMA_IMAGE)
+    assert state["completed"] == old_stand.repo.target
+    c = st["containers"]
+    assert all(c[n]["running"] for n in ("aegis-api", "aegis-frontend", "aegis-edge", "aegis-ml-worker", "aegis-ollama"))
+    assert c["aegis-api"]["image"] == c["aegis-ml-worker"]["image"] == state["image_api"] and state["image_api"] != old_api
+    assert c["aegis-api"]["llm"] is True and c["aegis-ollama"]["tag"] == OLLAMA_IMAGE
+    assert c["aegis-api"]["worker_flag"] == c["aegis-ml-worker"]["worker_flag"] == "true"
+    assert c["aegis-api"]["training_flag"] == c["aegis-ml-worker"]["training_flag"] == "true"
+    assert (old_stand.project / ".env").read_bytes() == dotenv and st["training_switch"] is True
+    recreate = [c for c in old_stand.calls("docker compose")[calls:] if " up " in c]
+    assert recreate and all("compose.cloud-worker.yaml" in c and "compose.cloud-llm.yaml" in c for c in recreate)
+    assert any(" ml-worker" in c for c in recreate) and not any("compose.llm.yaml" in c.replace("compose.cloud-llm.yaml", "") for c in recreate)
+    assert old_stand.run_script(INSTALLER, "--verify", AEGIS_RELEASE_COMMIT=old_stand.repo.target).returncode == 0
+
+
+@pytest.mark.parametrize(("which", "message"), [
+    ("base", "is older than the installed release"),
+    ("side", "is not a descendant of the installed release"),
+    ("target", "is the release that is installed already"),
+])
+def test_upgrade_refuses_same_older_and_unrelated_commits(merged_stand: Host, which: str, message: str) -> None:
+    before, mutating, state = merged_stand.snapshot(), merged_stand.mutating_docker_calls(), merged_stand.install_state()
+    target = getattr(merged_stand.repo, which)
+    done = upgrade(merged_stand, "--preflight", target=target)
+    assert done.returncode == 1 and "FAIL: installation state: conflict: " in done.output and message in done.output, done.output
+    assert merged_stand.snapshot() == before
+    done = upgrade(merged_stand, target=target)
+    assert done.returncode != 0 and "preflight failed; nothing was changed" in done.output and message in done.output
+    assert merged_stand.mutating_docker_calls() == mutating and merged_stand.install_state() == state
+    assert merged_stand.calls("backup-stub") == [] and head_of(merged_stand) == merged_stand.repo.target
+
+
+def test_upgrade_refuses_a_commit_that_is_not_in_main_after_the_fetch(stand: Host) -> None:
+    state, calls = stand.install_state(), len(stand.calls())
+    for target in (stand.repo.side, "0123456789abcdef0123456789abcdef01234567"):   # exists but not on main / does not exist
+        done = upgrade(stand, target=target)
+        assert done.returncode != 0 and "is not in the checkout (not in main of the repository?)" in done.output
+        assert stand.install_state() == state and head_of(stand) == stand.repo.base
+    assert stand.calls("backup-stub") == [] and not [c for c in stand.calls()[calls:] if " build " in c]
+
+
+def test_upgrade_refuses_the_installer_of_another_commit(stand: Host) -> None:
+    done = stand.run_script(stand.repo.base_installer, "--upgrade", AEGIS_RELEASE_COMMIT=stand.repo.target)
+    assert done.returncode != 0 and f"differs from install_cloud_demo.sh in {stand.repo.target}" in done.output
+    assert stand.calls("backup-stub") == [] and head_of(stand) == stand.repo.base
+    assert "upgrade_started" not in stand.install_state()
+
+
+def test_upgrade_refuses_an_unfinished_addon(stand: Host) -> None:
+    with (stand.state / "cloud-install" / "state").open("a") as handle:
+        handle.write("training_started=2026-01-01T00:00:00Z\n")
+    done = upgrade(stand, "--preflight")
+    assert done.returncode == 1 and "FAIL: add-on: an earlier --enable-training did not finish" in done.output
+    done = upgrade(stand)
+    assert done.returncode != 0 and "preflight failed; nothing was changed" in done.output
+    assert stand.calls("backup-stub") == [] and head_of(stand) == stand.repo.base
+
+
+def test_upgrade_needs_a_finished_installation(host: Host) -> None:
+    host.install()
+    state = host.state / "cloud-install" / "state"
+    state.write_text("".join(line + "\n" for line in state.read_text().splitlines() if not line.startswith("completed=")))
+    done = host.run_script(INSTALLER, "--upgrade", "--preflight")
+    assert done.returncode == 1 and "no finished installation is recorded" in done.output
+
+
+@pytest.mark.parametrize(("args", "message"), [
+    (("--upgrade", "--enable-worker"), "--upgrade does not combine with --enable-*"),
+    (("--upgrade", "--issue-certificate"), "--upgrade does not combine with --enable-*"),
+    (("--upgrade", "--harden-ssh"), "--upgrade does not combine with --enable-*"),
+    (("--upgrade", "--verify"), "run --verify on its own after the upgrade"),
+    (("--rollback-upgrade",), "--rollback-upgrade is used together with --upgrade"),
+])
+def test_upgrade_flag_combinations_are_refused(host: Host, args: tuple[str, ...], message: str) -> None:
+    done = host.run_script(INSTALLER, *args, AEGIS_ACME_EMAIL="ops@example.org")
+    assert done.returncode != 0 and message in done.output
+    assert host.calls() == []
+
+
+def test_upgrade_stops_when_the_backup_fails_and_changes_nothing(stand: Host) -> None:
+    state, old = stand.install_state(), stack(stand)
+    builds = [c for c in stand.calls("docker compose") if " build " in c]
+    done = upgrade(stand, FAKE_FAIL="backup")
+    assert done.returncode != 0 and "the backup failed; nothing was changed" in done.output
+    assert stand.install_state() == state and head_of(stand) == stand.repo.base and stack(stand) == old
+    assert [c for c in stand.calls("docker compose") if " build " in c] == builds
+    # the next run, with a working backup, goes through
+    assert upgrade(stand).returncode == 0
+
+
+def test_upgrade_refuses_a_drifted_systemd_unit_before_changing_anything(stand: Host) -> None:
+    unit = stand.systemd / "aegis-certbot-renew.timer"
+    unit.write_text(unit.read_text() + "# edited by hand\n")
+    done = upgrade(stand)
+    assert done.returncode != 0 and "differs from the release unit of both" in done.output
+    assert stand.calls("backup-stub") == [] and "upgrade_started" not in stand.install_state() and head_of(stand) == stand.repo.base
+
+
+def test_upgrade_reads_the_repository_from_the_checkout_when_no_url_is_given(stand: Host) -> None:
+    done = upgrade(stand, "--preflight", AEGIS_REPO_URL="")
+    assert done.returncode == 0 and f"git ls-remote {stand.url}" in done.output, done.output
+    done = upgrade(stand, AEGIS_REPO_URL="")
+    assert done.returncode == 0, done.output[-3000:]
+    assert f"git fetch {stand.url} main" in done.output and stand.install_state()["completed"] == stand.repo.target
+
+
+def test_upgrade_failure_in_the_build_puts_the_previous_release_back(stand: Host) -> None:
+    old, state = stack(stand), stand.install_state()
+    dotenv, secrets = (stand.project / ".env").read_bytes(), stand.secrets()
+    done = upgrade(stand, FAKE_FAIL="build")
+    out = done.output
+    assert done.returncode != 0 and "image build failed" in out and "UPGRADE ROLLBACK to" in out
+    assert f"rolled back: {stand.repo.base} is installed again and verifies" in out
+    assert "the upgrade can be started again with the same command" in out
+    after = stand.install_state()
+    assert after["completed"] == after["commit"] == after["image_commit"] == stand.repo.base
+    assert after["image_api"] == state["image_api"] and after["image_frontend"] == state["image_frontend"]
+    assert not [k for k in UPGRADE_KEYS if k in after] and "upgrade_last_rollback" in after
+    assert head_of(stand) == stand.repo.base and stack(stand) == old
+    assert (stand.project / ".env").read_bytes() == dotenv and stand.secrets() == secrets
+    assert "0018_financial_parameters.sql" not in stand.fake_state()["applied"]      # the build failed before the migration
+    assert len(stand.calls("backup-stub")) == 1
+    # resumable: the same command succeeds once the cause is gone (and takes a backup of its own)
+    again = upgrade(stand)
+    assert again.returncode == 0, again.output[-3000:]
+    assert stand.install_state()["completed"] == stand.repo.target and len(stand.calls("backup-stub")) == 2
+
+
+def test_upgrade_failure_in_the_final_verification_restores_images_and_says_migrations_stay(stand: Host) -> None:
+    old = stack(stand)
+    done = upgrade(stand, FAKE_FAIL="openapi")
+    out = done.output
+    assert done.returncode != 0 and "FAIL: OpenAPI digest" in out and "post-upgrade verification failed" in out
+    assert f"rolled back: {stand.repo.base} is installed again and verifies" in out
+    assert "database migrations cannot be rolled back" in out and str(stand.tmp / "backups" / "aegis_cloud_stub_") in out
+    assert head_of(stand) == stand.repo.base and stack(stand) == old                 # tags and containers: the previous images
+    state = stand.install_state()
+    assert state["completed"] == state["image_commit"] == stand.repo.base and not [k for k in UPGRADE_KEYS if k in state]
+    assert "0018" in stand.fake_state()["registry"]                                    # the database was not rolled back
+    # the same command finishes it: the migration is already applied
+    again = upgrade(stand)
+    assert again.returncode == 0, again.output[-3000:]
+    assert "applied now: 0, already applied: 19" in again.output
+    assert stand.install_state()["completed"] == stand.repo.target and stack(stand)["api"] != old["api"]
+
+
+def test_upgrade_failure_in_a_migration_rolls_back_to_the_previous_images(stand: Host) -> None:
+    old = stack(stand)
+    done = upgrade(stand, FAKE_FAIL="migration:0018")
+    assert done.returncode != 0 and "migration 0018_financial_parameters.sql failed" in done.output
+    assert f"rolled back: {stand.repo.base} is installed again and verifies" in done.output
+    assert head_of(stand) == stand.repo.base and stack(stand) == old
+    assert "database migrations cannot be rolled back" in done.output
+    assert not [k for k in UPGRADE_KEYS if k in stand.install_state()]
+
+
+def test_upgrade_that_cannot_roll_back_keeps_its_state_and_resumes(stand: Host) -> None:
+    done = upgrade(stand, FAKE_FAIL="unhealthy:aegis-api")      # the new API never gets healthy, nor does the rolled-back one
+    out = done.output
+    assert done.returncode != 0 and "aegis-api is not healthy" in out and "CRITICAL: the previous release could not be put back" in out
+    state = stand.install_state()
+    assert state["upgrade_started"] and state["upgrade_phase"] == "recreating"
+    assert (state["upgrade_from"], state["upgrade_to"]) == (stand.repo.base, stand.repo.target) and state["completed"] == stand.repo.base
+    assert Path(state["upgrade_backup"]).is_dir()
+    # a plain run and another target are refused with the way out
+    plain = stand.run_script(INSTALLER, AEGIS_RELEASE_COMMIT=stand.repo.target)
+    assert plain.returncode != 0 and "an upgrade from" in plain.output and "did not finish" in plain.output
+    other = upgrade(stand, target=stand.repo.merge)
+    assert other.returncode != 0 and f"an upgrade to {stand.repo.target} was started and did not finish" in other.output
+    # the same command continues: no second backup, then the full verification
+    again = upgrade(stand)
+    assert again.returncode == 0, again.output[-3000:]
+    assert "continuing the upgrade started" in again.output and "not repeated" in again.output
+    assert len(stand.calls("backup-stub")) == 1
+    state = stand.install_state()
+    assert state["completed"] == stand.repo.target and not [k for k in UPGRADE_KEYS if k in state]
+
+
+def test_upgrade_rollback_upgrade_puts_the_previous_release_back(stand: Host) -> None:
+    old = stack(stand)
+    assert upgrade(stand, FAKE_FAIL="unhealthy:aegis-api").returncode != 0
+    nothing = upgrade(stand, "--rollback-upgrade", target=stand.repo.merge)
+    assert nothing.returncode != 0 and "was started and did not finish" in nothing.output
+    done = upgrade(stand, "--rollback-upgrade")
+    assert done.returncode == 0, done.output[-3000:]
+    assert "UPGRADE ROLLED BACK" in done.output and f"rolled back: {stand.repo.base} is installed again" in done.output
+    state = stand.install_state()
+    assert state["completed"] == stand.repo.base and not [k for k in UPGRADE_KEYS if k in state] and "upgrade_last_rollback" in state
+    assert head_of(stand) == stand.repo.base and stack(stand) == old
+    # nothing left to roll back
+    again = upgrade(stand, "--rollback-upgrade")
+    assert again.returncode != 0 and "nothing to roll back" in again.output
