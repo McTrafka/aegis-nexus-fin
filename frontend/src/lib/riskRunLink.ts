@@ -21,3 +21,24 @@ export function eligibleRisks(risks: readonly RiskRead[] | undefined, run: Pick<
 export function linkBody(runId: string | null): { source_run_id: string | null } {
   return { source_run_id: runId };
 }
+
+/** Риск связан с запуском того же сценария (scenario_version_id), что и сравниваемые запуски. */
+export function riskMatchesScenario(
+  risk: Pick<RiskRead, 'source_run_id'>,
+  scenarioVersionIds: ReadonlySet<string>,
+  runs: readonly Pick<RunRead, 'id' | 'scenario_version_id'>[] | undefined,
+): boolean {
+  if (!risk.source_run_id) return false;
+  const run = (runs ?? []).find((r) => r.id === risk.source_run_id);
+  return !!run && scenarioVersionIds.has(run.scenario_version_id);
+}
+
+/** Риски для выбора частоты в сравнении: сначала относящиеся к тому же сценарию, затем остальные (порядок внутри групп сохраняется). */
+export function sortRisksByScenario<T extends Pick<RiskRead, 'source_run_id'>>(
+  risks: readonly T[],
+  scenarioVersionIds: ReadonlySet<string>,
+  runs: readonly Pick<RunRead, 'id' | 'scenario_version_id'>[] | undefined,
+): T[] {
+  const same = (r: T) => riskMatchesScenario(r, scenarioVersionIds, runs);
+  return [...risks.filter(same), ...risks.filter((r) => !same(r))];
+}

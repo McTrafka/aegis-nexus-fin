@@ -146,3 +146,8 @@ export function normalizeComparison(raw: unknown, base: NormalizedResult | null,
     source: 'results',
   };
 }
+
+/** Оба запуска пары пошаговые (deterministic): меры, снижающие вероятности, не меняют исход, ROSI не информативен. */
+export function isDeterministicPair(a: Pick<RunRead, 'mode'> | null | undefined, b: Pick<RunRead, 'mode'> | null | undefined): boolean {
+  return !!a && !!b && a.mode === 'deterministic' && b.mode === 'deterministic';
+}

@@ -67,10 +67,23 @@ test('риск: ALE в реестре и карточке, источник ча
   expect(api.violations).toEqual([]);
 });
 
-test('консоль: форма оценки отправляет годовые частоты', async ({ page: pg }) => {
+test('консоль: форма оценки предзаполняется последней оценкой риска', async ({ page: pg }) => {
   const api = await mockApi(pg, { loggedIn: true, financial: true });
   await pg.goto('/console/risks');
   await pg.getByRole('row', { name: /RSK-002/ }).getByRole('button', { name: 'Оценить' }).click();
+  const form = pg.getByTestId('assessment-form');
+  await expect(form.getByLabel('Вероятность (1–5)', { exact: true })).toHaveValue('4');
+  await expect(form.getByLabel('Влияние (1–5)', { exact: true })).toHaveValue('4');
+  await expect(form.getByLabel('Остаточная вероятность (1–5)')).toHaveValue('3');
+  await expect(form.getByLabel('Остаточное влияние (1–5)')).toHaveValue('4');
+  await expect(form.getByLabel('Обоснование')).toHaveValue('');
+  expect(api.violations).toEqual([]);
+});
+
+test('консоль: форма оценки отправляет годовые частоты', async ({ page: pg }) => {
+  const api = await mockApi(pg, { loggedIn: true, financial: true });
+  await pg.goto('/console/risks');
+  await pg.getByRole('row', { name: /RSK-003/ }).getByRole('button', { name: 'Оценить' }).click();
   const form = pg.getByTestId('assessment-form');
   await form.getByLabel('Годовая частота', { exact: true }).fill('0,3');
   await form.getByLabel('Остаточная годовая частота').fill('0,1');

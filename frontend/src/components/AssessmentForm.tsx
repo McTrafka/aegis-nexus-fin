@@ -1,26 +1,35 @@
 // Форма новой оценки риска 5×5 с необязательными годовыми частотами (FIN-1.0, AssessmentCreate 0.23.0).
 
 import { useState } from 'react';
-import { useAssessRisk } from '../api/queries';
+import { useAssessRisk, useRiskAssessments } from '../api/queries';
 import type { AssessmentCreate } from '../api/types';
 import { parseFrequencyInput } from '../lib/finance';
+import { assessmentDefaults, type AssessmentFormDefaults } from '../lib/riskCard';
 import { t } from '../i18n/core';
 import { ErrorPanel } from './ErrorPanel';
 import { useToast } from './Toast';
-import { Field } from './ui';
+import { Field, Spinner } from './ui';
 
 const LEVELS = [1, 2, 3, 4, 5];
 
+/** Форма предзаполняется последней оценкой риска (иначе при сохранении легко затереть прежние значения). */
 export function AssessmentForm({ riskId, onDone }: { riskId: string; onDone: () => void }) {
+  const history = useRiskAssessments(riskId);
+  if (history.error) return <ErrorPanel error={history.error} compact onRetry={() => history.refetch()} />;
+  if (history.isLoading || !history.data) return <Spinner inline label={t('fin.assessLoadingLast')} />;
+  return <AssessmentFormFields riskId={riskId} onDone={onDone} defaults={assessmentDefaults(history.data.items)} />;
+}
+
+function AssessmentFormFields({ riskId, onDone, defaults }: { riskId: string; onDone: () => void; defaults: AssessmentFormDefaults }) {
   const assess = useAssessRisk(riskId);
   const toast = useToast();
-  const [likelihood, setLikelihood] = useState('3');
-  const [impact, setImpact] = useState('3');
-  const [resLikelihood, setResLikelihood] = useState('');
-  const [resImpact, setResImpact] = useState('');
-  const [rationale, setRationale] = useState('');
-  const [freq, setFreq] = useState('');
-  const [resFreq, setResFreq] = useState('');
+  const [likelihood, setLikelihood] = useState(defaults.likelihood);
+  const [impact, setImpact] = useState(defaults.impact);
+  const [resLikelihood, setResLikelihood] = useState(defaults.resLikelihood);
+  const [resImpact, setResImpact] = useState(defaults.resImpact);
+  const [rationale, setRationale] = useState(defaults.rationale);
+  const [freq, setFreq] = useState(defaults.freq);
+  const [resFreq, setResFreq] = useState(defaults.resFreq);
   const [errors, setErrors] = useState<{ freq?: string; resFreq?: string; resImpact?: string }>({});
 
   const submit = (e: React.FormEvent) => {

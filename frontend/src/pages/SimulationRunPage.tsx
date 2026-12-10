@@ -21,7 +21,7 @@ import { formatDataLoss, formatMinutes, formatNumber, formatPercent, formatRecov
 import { COMPONENT_STATE_LABEL, label, roleLabel, RUN_STATUS_LABEL } from '../lib/labels';
 import { t } from '../i18n/core';
 import { normalizeCascade, normalizeResult } from '../lib/result';
-import { normalizeComparison } from '../lib/compare';
+import { isDeterministicPair, normalizeComparison } from '../lib/compare';
 import {
   assetNameUnavailable,
   availableMetrics,
@@ -137,7 +137,7 @@ function RunView({ runId }: { runId: string }) {
   if (completed && canCreate) {
     const opposite = treated ? 'baseline' : 'treated';
     actions.push(
-      <Link key="pair" className="btn" to={workspaceUrl.newRun(draftParamsFromRun(r, opposite))}>
+      <Link key="pair" className="btn" to={workspaceUrl.newRun(draftParamsFromRun(r, opposite))} title={r.mode === 'deterministic' ? t('fin.econDetPairHint') : undefined}>
         {treated ? t('sim.srPairNo') : t('sim.srPairWith')}
       </Link>,
     );
@@ -213,7 +213,7 @@ function RunView({ runId }: { runId: string }) {
 
       {check && <PairSection check={check} treated={treated} canCompare={canCompare} onRetry={() => runs.refetch()} />}
       {check && canResult && (check.state === 'pair-found' && check.pair && canCompare ? (
-        <WorkspaceEconomics key={`${check.pair.baseline.id}:${check.pair.treated.id}`} baselineId={check.pair.baseline.id} treatedId={check.pair.treated.id} modelId={r.model_id} />
+        <WorkspaceEconomics key={`${check.pair.baseline.id}:${check.pair.treated.id}`} baselineId={check.pair.baseline.id} treatedId={check.pair.treated.id} modelId={r.model_id} scenarioVersionId={r.scenario_version_id} deterministicPair={isDeterministicPair(check.pair.baseline, check.pair.treated)} />
       ) : check.state === 'pair-found' && !canCompare ? (
         <Card title={t('fin.econTitle')}><WorkspaceEconomicsEmpty reason="no-right" /></Card>
       ) : check.state === 'pair-not-found' ? (
@@ -239,6 +239,7 @@ function RunView({ runId }: { runId: string }) {
 
       <Card title={t('sim.srActions')}>
         <div className="actions-row">{actions}</div>
+        {completed && canCreate && !treated && r.mode === 'deterministic' && <p className="small muted" data-testid="pair-det-hint">{t('fin.econDetPairHint')}</p>}
       </Card>
     </>
   );

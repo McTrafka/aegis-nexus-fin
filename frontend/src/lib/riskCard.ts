@@ -162,6 +162,31 @@ export function sortAssessments(items: readonly AssessmentRead[]): AssessmentRea
   return [...items].sort((a, b) => b.assessed_at.localeCompare(a.assessed_at) || b.id.localeCompare(a.id));
 }
 
+/** Начальные значения формы оценки: последняя оценка риска; без оценок — 3×3 и пустые остальные поля. */
+export interface AssessmentFormDefaults {
+  likelihood: string;
+  impact: string;
+  resLikelihood: string;
+  resImpact: string;
+  freq: string;
+  resFreq: string;
+  rationale: string;
+}
+export function assessmentDefaults(items: readonly AssessmentRead[] | undefined): AssessmentFormDefaults {
+  const last = items && items.length ? sortAssessments(items)[0] : undefined;
+  const s = (v: number | string | null | undefined) => (v === null || v === undefined ? '' : String(v));
+  if (!last) return { likelihood: '3', impact: '3', resLikelihood: '', resImpact: '', freq: '', resFreq: '', rationale: '' };
+  return {
+    likelihood: s(last.likelihood),
+    impact: s(last.impact),
+    resLikelihood: s(last.residual_likelihood),
+    resImpact: s(last.residual_impact),
+    freq: s(last.annual_frequency),
+    resFreq: s(last.residual_annual_frequency),
+    rationale: '',
+  };
+}
+
 // ---------------------------------------------------------------- меры реагирования
 
 export const OPEN_ACTION_STATUSES: readonly string[] = ['planned', 'in_progress'];
