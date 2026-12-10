@@ -36,7 +36,15 @@ test('AI explanation: waiting state, «AI · не проверено», server s
   await expect(waiting).toHaveCount(0);
   const statements = page.getByTestId('explain-statement');
   expect(await statements.count()).toBeGreaterThanOrEqual(3);
-  await expect(statements.first()).toContainText('Показатель последствий (impact score):');
+  await expect(statements.first()).toContainText('оценка тяжести последствий');
+  // the manager text carries no analyst jargon and no fact ids; those live in the collapsed analyst block
+  for (let i = 0; i < (await statements.count()); i++) {
+    await expect(statements.nth(i)).not.toContainText(/impact score|p90|p95|Monte Carlo|итерац|F-[A-Z]/);
+  }
+  const analyst = page.getByTestId('explain-analyst');
+  await expect(analyst).toBeVisible();
+  expect(await analyst.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+  await analyst.locator('summary').click();
 
   // every fact link points at a listed fact
   const refs = page.getByTestId('fact-ref');
@@ -53,6 +61,6 @@ test('AI explanation: waiting state, «AI · не проверено», server s
   // the injected asset name is shown as plain text inside a server sentence, nothing else
   const assetStatement = statements.filter({ hasText: `Актив «${runs!.injection}»` });
   await expect(assetStatement).toHaveCount(1);
-  await expect(assetStatement).toContainText('(критичность high)');
+  await expect(assetStatement).toContainText('(высокой критичности)');
   await expect(result).toContainText('модель только выбрала, какие факты назвать');
 });

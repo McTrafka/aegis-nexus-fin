@@ -149,11 +149,12 @@ def render_one(facts, template, ids) -> str:
 def test_render_deterministic_templates_exact_strings() -> None:
     facts = fin_facts(det_doc())
     assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == (
-        "Ущерб при условии, что исходные отказы произошли, — 9 350 001 ₸ (синтетические параметры); "
+        "Если исходные отказы сценария произойдут, ущерб оценивается примерно в 9,4 млн ₸ "
+        "(это расчёт «при условии», а не ожидаемое значение; параметры синтетические, демонстрационные); "
         "расчёт неполный: часть параметров не задана.")
     assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == (
-        "Сервис «Card payments»: ущерб 9 250 000 ₸, простой 1,5 ч, RTO нарушен.")
-    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-02"]) == f"Сервис «{SECRET}»: ущерб 100 001 ₸, простой 0,25 ч."
+        "Сервис «Card payments»: ущерб около 9,3 млн ₸, простой 1,5 ч, превышен допустимый срок восстановления (RTO).")
+    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-02"]) == f"Сервис «{SECRET}»: ущерб около 100 тыс. ₸, простой 0,25 ч."
     for code, text in le.FIN_NOTE_TEXTS.items():
         doc = {**DOCUMENT, "financial": {**DET_FIN, "notes": [code]}}
         assert render_one(fin_facts(doc), "financial_note", [f"F-FIN-NOTE-{code}"]) == text
@@ -162,18 +163,24 @@ def test_render_deterministic_templates_exact_strings() -> None:
 
 def test_render_monte_carlo_templates_exact_strings() -> None:
     facts = fin_facts(mc_doc())
-    assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Средний ущерб по итерациям Monte Carlo — 5 000 000 ₸."
+    assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Средний ущерб от сценария — 5 млн ₸."
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P50", "F-FIN-P95"]) == (
-        "Типичный ущерб (p50) — 4 500 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
+        "В типичном случае ущерб — 4,5 млн ₸; лишь примерно в 1 случае из 20 ущерб превышает 12 млн ₸.")
     assert render_one(facts, "financial_typical_and_tail", ["F-FIN-P90", "F-FIN-P95"]) == (
-        "Неблагоприятный ущерб (p90) — 9 000 000 ₸; тяжёлый ущерб (p95) — 12 000 000 ₸.")
-    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: средний ущерб 4 000 000 ₸."
+        "В 9 случаях из 10 ущерб не превышает 9,1 млн ₸; лишь примерно в 1 случае из 20 ущерб превышает 12 млн ₸.")
+    assert render_one(facts, "service_loss", ["F-FIN-SERVICE-01"]) == "Сервис «Card payments»: средний ущерб 4 млн ₸."
 
 
 def test_render_total_without_loss_and_money_rounding() -> None:
     facts = fin_facts({**DOCUMENT, "financial": {"mode": "deterministic", "total": {}, "services": [], "notes": []}})
     assert render_one(facts, "financial_total", ["F-FIN-TOTAL"]) == "Суммарный ущерб не рассчитан: финансовые параметры не заданы."
-    assert le._money("1234567.50") == "1 234 568 ₸" and le._money("999.49") == "999 ₸" and le._money("0") == "0 ₸"
+    assert le._money_short("3810150") == ("3,8 млн ₸", True)
+    assert le._money_short("5000000") == ("5 млн ₸", False)
+    assert le._money_short("1234567.50") == ("1,2 млн ₸", True)
+    assert le._money_short("999.49") == ("999 ₸", True) and le._money_short("0") == ("0 ₸", False)
+    assert le._money_short("450000") == ("450 тыс. ₸", False)
+    assert le._money_short("999600") == ("1 млн ₸", True)  # not "1000 тыс."
+    assert le._money_short("12500000000") == ("13 млрд ₸", True)
 
 
 # ------------------------------------------------------------------------------------ validation
@@ -218,9 +225,9 @@ def test_unknown_fact_and_wrong_kind_are_rejected() -> None:
 
 def test_financial_mean_template() -> None:
     facts = fin_facts(mc_doc())
-    assert render_one(facts, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб по 300 итерациям — 5 000 000 ₸."
+    assert render_one(facts, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб по результатам 300 прогонов расчёта — 5 млн ₸."
     no_iter = [f for f in facts if f["fact_id"] != "F-ITER"]
-    assert render_one(no_iter, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб — 5 000 000 ₸."
+    assert render_one(no_iter, "financial_mean", ["F-FIN-MEAN"]) == "Средний ущерб — 5 млн ₸."
     assert reject(facts, answer(("financial_mean", ["F-FIN-P50"]))) == "llm_explain.invalid_statement"
     assert validate_statements(answer(("financial_mean", ["F-FIN-MEAN"])), facts)
 
